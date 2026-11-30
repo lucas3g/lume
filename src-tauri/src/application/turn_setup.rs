@@ -39,6 +39,14 @@ entregue um único bloco de código ```html completo e autossuficiente (CSS e Ja
 arquivos externos); o aplicativo mostra esse bloco como prévia ao lado da conversa. Para imagens vetoriais simples, \
 use um bloco ```svg.";
 
+/// Sessão de agente: as telas são feitas no código ou em HTML, mas o pedido explícito do Claude Design vai para ele.
+const AGENT_DESIGN_GUIDE: &str = "Se o usuário pedir explicitamente o Claude Design ou um artifact, não entregue o \
+bloco ```html: crie-o no Claude Design, chamando a ferramenta Artifact com action \"quickstart\" e a intent adequada e \
+seguindo o que ela indicar (crie a partir do `type_url` que ela der, com um título curto). Para ajustar um artifact já \
+criado nesta conversa, atualize esse mesmo artifact (publique com o `url` dele, lendo-o antes). Termine a resposta com a \
+linha `DESIGN: <link do artifact>`. Se a ferramenta Artifact não estiver disponível, diga que o Claude Design não está \
+disponível nesta versão do Claude Code e pergunte se ele quer o mockup em HTML.";
+
 /// Conversa comum: o conteúdo visual vai para o Claude Design, que o aplicativo abre pelo link. Sem a
 /// ferramenta (CLI antigo ou outro provedor), vale o bloco ```html.
 const DESIGN_GUIDE: &str = "Quando o usuário pedir uma página, interface, tela, gráfico, diagrama, documento visual ou \
@@ -164,8 +172,9 @@ impl PrepareTurn {
         };
         // Etapa da esteira em andamento: só as ferramentas do papel, sem o contexto da conversa comum.
         let stage = self.settings.text(&format!("{PIPELINE_STAGE_PREFIX}{}", conversation.id)).and_then(|k| Role::parse(&k));
-        // Só a conversa comum usa o Claude Design; a sessão de agente cria as telas no código.
-        let design = !conversation.is_agent();
+        // Fora da esteira, o Claude Design fica disponível: a conversa comum o usa para o visual e a sessão
+        // de agente, quando o usuário o pede. A etapa do Designer o liga pela flag de artifacts.
+        let design = stage.is_none();
         let (tools, own_tools): (String, Vec<String>) = if conversation.is_agent() {
             let tools = stage.map(|role| role.tools(agent.is_some())).unwrap_or_else(|| AGENT_TOOLS.into());
             (tools, conversation.allowed_tools.clone())
@@ -193,7 +202,7 @@ impl PrepareTurn {
         let earlier = self.earlier_dialogue(conversation)?;
         let rules = [project.as_ref().and_then(project_rules), instructions].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
         let rules = (!rules.is_empty()).then_some(rules);
-        let guides = stage.is_none().then(|| format!("{}\n\n{CALLOUT_GUIDE}", if design { DESIGN_GUIDE } else { HTML_GUIDE }));
+        let guides = stage.is_none().then(|| format!("{}\n\n{CALLOUT_GUIDE}", if conversation.is_agent() { format!("{HTML_GUIDE} {AGENT_DESIGN_GUIDE}") } else { DESIGN_GUIDE.to_owned() }));
         let sections: Vec<String> = [guides, rules.clone(), knowledge.clone(), earlier, context_prompt(&snippets)]
             .into_iter()
             .flatten()
@@ -313,7 +322,10 @@ mod tests {
         let setup = prepare(&world).prepare(&world.conversation("s1"), "corrija").unwrap();
         assert_eq!((setup.tools.as_str(), setup.interactive), ("default", true));
         assert_eq!(setup.allowed_tools, ["Edit"]);
-        assert!(!setup.design && setup.extra_system.unwrap_or_default().contains("```html"), "a sessão de agente cria as telas no código");
+        assert!(setup.design && !setup.artifacts, "a sessão de agente tem o Claude Design para quando o usuário o pedir");
+        let system = setup.extra_system.unwrap_or_default();
+        assert!(system.contains("```html"), "sem o pedido, a sessão de agente cria as telas no código ou em HTML");
+        assert!(system.contains("explicitamente o Claude Design") && system.contains("DESIGN: <link do artifact>"));
     }
 
     #[test]

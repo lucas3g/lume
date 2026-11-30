@@ -85,6 +85,11 @@ impl ClaudeCliEngine {
             // Sem tela, o CLI não oferece a ferramenta de artifacts (e o Claude Design) a não ser com esta variável.
             cmd.env(ARTIFACT_ENV, "1");
         }
+        if request.design {
+            // Fora da esteira, todo uso do Artifact passa pelo app, em qualquer modo de permissão (a regra
+            // `ask` vale até no bypassPermissions e no auto); o app aprova sozinho só as consultas.
+            cmd.args(["--settings", &format!(r#"{{"permissions":{{"ask":["{ARTIFACT_TOOL}"]}}}}"#)]);
+        }
         if request.interactive {
             // O que não estiver liberado é perguntado ao app, que repassa ao usuário.
             cmd.args(["--permission-mode", &request.permission_mode, "--permission-prompt-tool", "stdio"]);
@@ -431,6 +436,9 @@ mod tests {
         assert!(env(&req), "a etapa do Designer liga a variável");
         let offered = TurnRequest { artifacts: false, design: true, ..req.clone() };
         assert!(env(&offered), "a conversa comum oferece o Claude Design");
+        let args = |req: &TurnRequest| ClaudeCliEngine::new("claude".into()).command(req).as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert!(args(&offered).windows(2).any(|w| w[0] == "--settings" && w[1] == r#"{"permissions":{"ask":["Artifact"]}}"#), "fora da esteira, o Artifact sempre pergunta");
+        assert!(!args(&req).iter().any(|a| a == "--settings"), "a etapa do Designer publica sem perguntar");
 
         let init = |tools: &[&str]| TurnEvent::Environment { skills: vec![], connectors: vec![], tools: tools.iter().map(|t| (*t).to_owned()).collect() };
         assert!(missing_artifacts(&req, &init(&["Read"])), "pediu e o CLI não ofereceu: a etapa para com aviso claro");

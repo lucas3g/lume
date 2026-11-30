@@ -1155,6 +1155,7 @@ impl ManagePipelines {
     /// Desliga as marcas que valem só durante a etapa (ferramentas do papel, sem conectores da conta).
     fn clear_stage_marks(&self, conversation_id: &str) -> AppResult<()> {
         self.settings.set_flag(&format!("{NO_ACCOUNT_CONNECTORS_PREFIX}{conversation_id}"), false)?;
+        self.settings.set_flag(&format!("{ARTIFACTS_PREFIX}{conversation_id}"), false)?;
         self.settings.set_text(&format!("{PIPELINE_STAGE_PREFIX}{conversation_id}"), "")
     }
 
@@ -1470,7 +1471,7 @@ mod tests {
         assert_eq!(detail.stages[2].input, design, "a parada mostra a especificação e o link");
         let designer_conv = world.conversation(&detail.stages[1].conversation_id);
         assert!(designer_conv.allowed_tools.iter().any(|t| t == ARTIFACT_TOOL), "o Designer pode publicar no Claude Design");
-        assert!(world.store.flag(&format!("{ARTIFACTS_PREFIX}{}", designer_conv.id), false), "e o CLI liga a ferramenta só para ele");
+        assert!(!world.store.flag(&format!("{ARTIFACTS_PREFIX}{}", designer_conv.id), false), "a ferramenta é exigida só durante a etapa");
         assert!(bots.prompts.lock().unwrap()[1].contains("intent \"design\""));
 
         // Ajuste pedido: o Designer refaz com o pedido e o link anterior.

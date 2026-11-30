@@ -195,6 +195,12 @@ impl RateInfo {
 /// Liberá-la num turno também a liga no CLI, que sem tela não a oferece por padrão.
 pub const ARTIFACT_TOOL: &str = "Artifact";
 
+/// Chamada do Artifact que só consulta (tipos, leitura, lista, abrir) e não cria nem altera nada na conta.
+pub fn artifact_reads_only(input: &str) -> bool {
+    let input: serde_json::Value = serde_json::from_str(input).unwrap_or(serde_json::Value::Null);
+    matches!(input["action"].as_str(), Some("quickstart" | "read" | "list" | "open"))
+}
+
 /// Marca (nas configurações, com o id da conversa) da conversa que usa o Claude Design: a etapa do Designer.
 pub const ARTIFACTS_PREFIX: &str = "artifacts:";
 
@@ -508,5 +514,15 @@ mod tests {
         assert_eq!(v["output"].as_str().unwrap().chars().count(), MAX_TOOL_OUTPUT_CHARS + 1);
         let pending: serde_json::Value = serde_json::from_str(&tool_message("t2", "Edit", "{}", None, false)).unwrap();
         assert!(pending["output"].is_null());
+    }
+
+    #[test]
+    fn only_artifact_queries_are_read_only() {
+        for action in ["quickstart", "read", "list", "open"] {
+            assert!(artifact_reads_only(&format!(r#"{{"action":"{action}"}}"#)), "{action}");
+        }
+        for input in [r#"{"action":"publish"}"#, r#"{"action":"delete"}"#, r#"{"action":"pin"}"#, r#"{"file_path":"a.html"}"#, "lixo"] {
+            assert!(!artifact_reads_only(input), "{input}");
+        }
     }
 }

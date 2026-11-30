@@ -20,7 +20,7 @@ use crate::domain::{
     workspace::context_percent,
     chat::{
         tool_message, Attachment, APP_NOTE_CLOSE, APP_NOTE_OPEN, Conversation, Injection, PermissionDecision, SubagentStep, TokenUsage, TurnEnd, TurnEvent, TurnRequest, ROLE_ASSISTANT, ROLE_NOTICE,
-        ROLE_TOOL, ROLE_USER,
+        ROLE_TOOL, ROLE_USER, ARTIFACT_TOOL, artifact_reads_only,
     },
 };
 use std::{collections::{HashMap, HashSet}, sync::Arc};
@@ -326,8 +326,10 @@ impl SendMessage {
             let mut stalled: Option<String> = None;
             let end = {
                 let mut listen = |event: &TurnEvent| {
+                    // Fora da esteira, criar ou alterar um artifact sempre passa por você; só as consultas seguem sozinhas.
                     let approved = matches!(event, TurnEvent::Permission { tool, input, .. }
-                        if self.is_tool_allowed(conversation_id, tool) || self.auto_approves(conversation_id, tool, input));
+                        if if setup.design && tool == ARTIFACT_TOOL { artifact_reads_only(input) }
+                        else { self.is_tool_allowed(conversation_id, tool) || self.auto_approves(conversation_id, tool, input) });
                     let asks_you = matches!(event, TurnEvent::Permission { .. }) && !approved;
                     if let Ok(mut w) = watch.lock() {
                         w.see(event, asks_you, tokio::time::Instant::now());
@@ -1277,6 +1279,21 @@ mod tests {
         use_case(&world, engine).execute("c1", "olá", &[], vec![], TurnControl::new().0).await.unwrap();
         assert!(!world.events.chat_events().iter().any(|e| matches!(e, ChatEvent::Permission { .. })), "não pergunta de novo");
         assert_eq!(*decisions.lock().unwrap(), [PermissionDecision::new("r1", true)]);
+    }
+
+    #[tokio::test]
+    async fn new_artifacts_always_ask_even_when_the_tool_was_allowed() {
+        let ask = |id: &str, action: &str| TurnEvent::Permission { request_id: id.into(), tool: ARTIFACT_TOOL.into(), input: format!(r#"{{"action":"{action}"}}"#), description: String::new() };
+        let script = move |_: &TurnRequest, _| (vec![ask("r1", "quickstart"), ask("r2", "publish")], TurnEnd::Done { session_id: None, text: "ok".into() });
+
+        let world = World::with_accounts(vec![sample("a", 1)]);
+        world.store.allow_tool("c1", ARTIFACT_TOOL).unwrap();
+        let engine = ScriptedEngine::new(script);
+        let decisions = engine.decisions.clone();
+        use_case(&world, engine).execute("c1", "crie no Claude Design", &[], vec![], TurnControl::new().0).await.unwrap();
+        assert_eq!(*decisions.lock().unwrap(), [PermissionDecision::new("r1", true)], "a consulta segue sozinha");
+        let asked: Vec<String> = world.events.chat_events().iter().filter_map(|e| match e { ChatEvent::Permission { request_id, .. } => Some(request_id.clone()), _ => None }).collect();
+        assert_eq!(asked, ["r2"], "publicar pergunta mesmo com o Artifact liberado na conversa");
     }
 
     #[tokio::test]

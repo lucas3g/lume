@@ -5,6 +5,7 @@ import { DEFAULT_MODEL, type ChatEvent, type Conversation, type Message, type Pa
 import { loadProjects } from "./projects.svelte";
 import { parseInput, parseToolUse, type RunningTool } from "../tools";
 import { designUrl } from "../pipeline";
+import { isStageConversation } from "./pipelines.svelte";
 import { applySubagentStep, forgetSubagents, loadSubagents, settleSubagents } from "./subagents.svelte";
 
 /** Resposta em andamento de uma conversa. */
@@ -408,9 +409,9 @@ async function finish(id: string, outcome: Outcome = null, continueQueue = true)
     // A resposta trouxe um artifact do Claude Design: abre na janela dele, como o app do Claude faz.
     const last = chat.messages.at(-1);
     // Só com a linha `DESIGN:`: um link de artifact apenas citado na resposta não abre janela.
-    // Só ao fim de uma resposta completa (parar não reabre o design anterior) e só na conversa comum,
-    // a única que usa o Claude Design (a etapa do Designer da esteira não abre janela sozinha).
-    const done = continueQueue && !outcome && activeConversation()?.kind === "chat";
+    // Só ao fim de uma resposta completa (parar não reabre o design anterior); a etapa do Designer
+    // da esteira não abre janela sozinha.
+    const done = continueQueue && !outcome && !isStageConversation(id);
     const tagged = done && last?.role === "assistant" ? last.content.split("\n").reverse().find((l) => /^\W*DESIGN:/i.test(l.trim())) : undefined;
     const url = tagged ? designUrl(tagged) : null;
     if (url) openDesign(url);
