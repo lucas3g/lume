@@ -1,6 +1,7 @@
 // Artifacts: blocos de código visuais (HTML ou SVG) que ganham prévia ao lado da conversa.
 
 import { marked, type Token } from "marked";
+import { memo } from "./memo";
 
 export interface Artifact {
   kind: "html" | "svg";
@@ -17,7 +18,8 @@ function titleOf(kind: Artifact["kind"], code: string): string {
 }
 
 /** Blocos ```html e ```svg completos de uma resposta. */
-export function extractArtifacts(text: string): Artifact[] {
+export const extractArtifacts = memo((text: string): Artifact[] => {
+  if (!/(```|~~~)\s*(html|svg)/i.test(text)) return [];
   const found: Artifact[] = [];
   const visit = (tokens: Token[]) => {
     for (const token of tokens) {
@@ -31,7 +33,7 @@ export function extractArtifacts(text: string): Artifact[] {
   };
   visit(marked.lexer(text));
   return found;
-}
+}, 2000);
 
 /** Versões de um artifact: os de mesmo tipo e título, na ordem em que apareceram na conversa. */
 export function versionsOf(artifact: Artifact, all: Artifact[]): Artifact[] {

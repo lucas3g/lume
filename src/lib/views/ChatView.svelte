@@ -1,3 +1,15 @@
+<script lang="ts" module>
+  import { memo } from "../memo";
+
+  const readMeta = memo((meta: string): Record<string, unknown> => {
+    try {
+      return JSON.parse(meta) ?? {};
+    } catch {
+      return {};
+    }
+  }, 500);
+</script>
+
 <script lang="ts">
   import { open as pickFiles, save as pickSave } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -28,7 +40,7 @@
   import TodoCard from "../components/TodoCard.svelte";
   import ToolGroup from "../components/ToolGroup.svelte";
   import ToolRow from "../components/ToolRow.svelte";
-  import { describeFile, folderName, formatTime, formatWhen, fullDate, isoDate, renderMarkdown } from "../format";
+  import { describeFile, folderName, formatTime, formatWhen, fullDate, isoDate, renderMarkdown, renderStreamingMarkdown } from "../format";
   import { accounts, activeAccount } from "../state/accounts.svelte";
   import { agents } from "../state/agents.svelte";
   import { api, errorMessage } from "../api";
@@ -124,6 +136,27 @@
     const last = thread.findLast((b) => b.kind !== "todos");
     if (!turn || turn.waiting || last?.kind !== "tools") return null;
     return turn.running.length || !turn.text ? last.key : null;
+  });
+  /** O texto que chega aos pedaços é redesenhado no máximo uma vez por quadro, e não a cada pedaço. */
+  let liveText = $state("");
+  let liveFrame = 0;
+  let liveTurn: typeof turn;
+  $effect(() => {
+    if (!turn?.text) {
+      cancelAnimationFrame(liveFrame);
+      liveFrame = 0;
+      liveText = "";
+      liveTurn = undefined;
+    } else if (turn !== liveTurn) {
+      // Primeiro pedaço, ou outra conversa aberta: aparece já, sem o texto (ou o vazio) do quadro anterior.
+      liveTurn = turn;
+      liveText = turn.text;
+    } else if (!liveFrame) {
+      liveFrame = requestAnimationFrame(() => {
+        liveFrame = 0;
+        liveText = turn?.text ?? "";
+      });
+    }
   });
   const outcome = $derived(chat.activeId ? chat.outcomes[chat.activeId] : null);
   const permission = $derived(chat.activeId ? chat.permissions[chat.activeId] : undefined);
@@ -274,14 +307,7 @@
   }
 
   /** Registro da mensagem (anexos, contexto, imagens), lido uma vez só: pode trazer imagens grandes em base64. */
-  function parseMeta(message: Message): Record<string, unknown> {
-    if (!message.meta) return {};
-    try {
-      return JSON.parse(message.meta) ?? {};
-    } catch {
-      return {};
-    }
-  }
+  const parseMeta = (message: Message) => (message.meta ? readMeta(message.meta) : {});
 
   function meta(message: Message, key: "context" | "attachments"): string[] {
     const value = parseMeta(message)[key];
@@ -714,7 +740,7 @@
                   <time class="when" datetime={isoDate(message.created_at)} title={fullDate(message.created_at)}>{formatWhen(message.created_at, dayClock.now)}</time>
                 {/if}
               </div>
-              {#each extractArtifacts(message.content) as artifact (artifact.code)}
+              {#each extractArtifacts(message.content) as artifact, n (n)}
                 <button type="button" class="artifact" onclick={() => (openArtifact = artifact)}>
                   <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent-text)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5" /></svg>
                   <span>
@@ -748,7 +774,7 @@
               <div class="context" title={turn.context.join("\n")}>{contextLabel(turn.context.length)}</div>
             {/if}
             {#if turn.text}
-              <div class="markdown">{@html renderMarkdown(turn.text)}</div>
+              <div class="markdown">{@html renderStreamingMarkdown(liveText)}</div>
             {/if}
             <!-- Com a sequência de ações à vista, ela já mostra o trabalho; aqui só o que pede atenção. -->
             {#if !turn.waiting && (turn.status || !turn.text) && (!liveGroupKey || chat.permissions[chat.activeId ?? ""])}

@@ -1,5 +1,6 @@
 // Como apresentar ao usuário o uso de uma ferramenta pelo agente.
 
+import { memo } from "./memo";
 import type { Question } from "./types";
 
 export interface ToolUse {
@@ -44,7 +45,8 @@ export function isAgentTool(name: string): boolean {
 /** Campo dos argumentos que melhor identifica o alvo, por ordem de preferência. */
 const TARGET_FIELDS = ["file_path", "notebook_path", "command", "pattern", "query", "url", "skill", "description", "path"];
 
-export function parseToolUse(content: string): ToolUse | null {
+/** Uso de ferramenta gravado; o mesmo conteúdo devolve o mesmo objeto (a saída pode ser grande). */
+export const parseToolUse = memo((content: string): ToolUse | null => {
   try {
     const value = JSON.parse(content);
     if (typeof value?.name !== "string") return null;
@@ -53,7 +55,7 @@ export function parseToolUse(content: string): ToolUse | null {
   } catch {
     return null;
   }
-}
+}, 5000);
 
 export function summarize(name: string, input: Record<string, unknown>): ToolSummary {
   // A descrição que o agente dá ao comando (ex.: "Compilar o app") diz mais que o comando em si.

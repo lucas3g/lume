@@ -5,6 +5,7 @@ import { DEFAULT_MODEL, type ChatEvent, type Conversation, type Message, type Pa
 import { loadProjects } from "./projects.svelte";
 import { parseInput, parseToolUse, type RunningTool } from "../tools";
 import { designUrl } from "../pipeline";
+import { forgetMemos } from "../memo";
 import { isStageConversation } from "./pipelines.svelte";
 import { applySubagentStep, forgetSubagents, loadSubagents, settleSubagents } from "./subagents.svelte";
 
@@ -101,6 +102,7 @@ export async function forgetParked(id: string): Promise<void> {
 }
 
 export async function openConversation(id: string | null): Promise<void> {
+  if (id !== chat.activeId) forgetMemos();
   chat.activeId = id;
   chat.editing = null;
   if (!id) {

@@ -2,6 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { calloutOf, renderCallout } from "./callouts";
 import { highlight } from "./highlight";
+import { memo } from "./memo";
 import type { FileView } from "./types";
 
 marked.setOptions({ gfm: true, breaks: true });
@@ -20,10 +21,13 @@ marked.use({
   },
 });
 
-/** Markdown do modelo convertido em HTML seguro para exibição. */
-export function renderMarkdown(text: string): string {
+/** Texto que ainda está chegando: cada versão aparece uma vez só, então não vale guardar. */
+export function renderStreamingMarkdown(text: string): string {
   return DOMPurify.sanitize(marked.parse(text, { async: false }));
 }
+
+/** Markdown do modelo convertido em HTML seguro para exibição. */
+export const renderMarkdown = memo(renderStreamingMarkdown, 2000);
 
 const timeFormat = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
 const dateFormat = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short" });
