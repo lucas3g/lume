@@ -1114,6 +1114,13 @@
   .markdown :global(> :last-child) { margin-bottom: 0; }
   .markdown :global(pre) { margin: 0 0 12px; padding: 12px 14px; overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-side); }
   .markdown :global(pre code) { background: transparent; color: var(--code-text); }
+  .markdown :global(.code-block) { position: relative; margin: 0 0 12px; }
+  .markdown :global(.code-block > pre) { margin: 0; padding-right: 44px; }
+  .markdown :global(.code-copy) { position: absolute; top: 7px; right: 7px; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--muted); opacity: 0.75; transition: opacity 0.15s, color 0.15s; }
+  .markdown :global(.code-block:hover .code-copy), .markdown :global(.code-copy:focus-visible) { opacity: 1; }
+  .markdown :global(.code-copy:hover) { color: var(--text); background: var(--hover); }
+  .markdown :global(.code-copy.done) { color: var(--ok); opacity: 1; }
+  .markdown :global(.code-copy svg) { width: 14px; height: 14px; }
   .markdown :global(code) { font-family: var(--mono); font-size: 12.5px; }
   .markdown :global(:not(pre) > code) { padding: 1px 5px; border-radius: 4px; background: var(--surface-2); }
   .markdown :global(ul), .markdown :global(ol) { margin: 0 0 12px; padding-left: 22px; }

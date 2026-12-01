@@ -17,6 +17,8 @@ export interface CalloutOptions {
 
 const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 
+const COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>';
+
 /** Itens das listas de primeiro nível dos cartões "Ação sua", na mesma ordem de `actionsIn`. */
 const taskItems = (root: HTMLElement) =>
   [...root.querySelectorAll<HTMLElement>(":scope > .callout.act > .co-body > ul > li, :scope > .callout.act > .co-body > ol > li")];
@@ -99,6 +101,37 @@ export function callouts(options: CalloutOptions) {
       button.onclick = () => options.onfill(title ? `Resolva agora o que ficou de fora: ${title}.` : "Resolva agora o que ficou de fora.");
       body.append(button);
       cleanup.push(() => button.remove());
+    });
+
+    // Blocos de código ganham um botão de copiar no canto; o invólucro deixa o botão parado
+    // enquanto o código rola na horizontal.
+    root.querySelectorAll<HTMLPreElement>("pre").forEach((pre) => {
+      const wrap = document.createElement("div");
+      wrap.className = "code-block";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "code-copy";
+      button.title = "Copiar";
+      button.setAttribute("aria-label", "Copiar o código");
+      button.innerHTML = COPY;
+      button.onclick = () => {
+        navigator.clipboard?.writeText(pre.querySelector("code")?.textContent ?? pre.textContent ?? "").then(
+          () => {
+            button.innerHTML = CHECK;
+            button.classList.add("done");
+            button.title = "Copiado";
+            setTimeout(() => {
+              button.innerHTML = COPY;
+              button.classList.remove("done");
+              button.title = "Copiar";
+            }, 1500);
+          },
+          () => {},
+        );
+      };
+      pre.replaceWith(wrap);
+      wrap.append(pre, button);
+      cleanup.push(() => wrap.replaceWith(pre));
     });
 
     // Clique num trecho de código copia (se não estiver selecionando texto).
