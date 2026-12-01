@@ -308,3 +308,23 @@ export function pullRequests(items: ToolItem[]): PullRequest[] {
   }
   return [...prs.values()];
 }
+
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
+
+/** Imagem que o agente leu do disco; `key` identifica a leitura (o arquivo pode ser regravado depois). */
+export interface ReadImage {
+  key: string;
+  path: string;
+}
+
+/** Imagens lidas com sucesso na sequência (ex.: prints que o agente gerou), uma por arquivo, na última leitura. */
+export function readImages(items: ToolItem[]): ReadImage[] {
+  const byPath = new Map<string, ReadImage>();
+  for (const { key, tool } of items) {
+    const path = tool.input.file_path;
+    if (tool.name !== "Read" || typeof path !== "string" || !IMAGE_FILE.test(path) || tool.output === null || tool.is_error) continue;
+    byPath.delete(path);
+    byPath.set(path, { key: tool.id ?? key, path });
+  }
+  return [...byPath.values()];
+}

@@ -44,6 +44,8 @@ export const api = {
   setConversationModel: (id: string, model: string) => invoke<void>("set_conversation_model", { id, model }),
   setConversationEffort: (id: string, effort: string) => invoke<void>("set_conversation_effort", { id, effort }),
   setConversationMode: (id: string, mode: string) => invoke<void>("set_conversation_mode", { id, mode }),
+  /** Imagem do disco (ex.: um print que o agente leu), em base64. */
+  readImage: (path: string) => invoke<PastedImage>("read_image", { path }),
   /** Mensagem gravada: o backend lê a imagem do banco. Só a que ainda não foi gravada manda o conteúdo. */
   copyImage: (source: { message_id: number; index: number } | { data: string }) => invoke<void>("copy_image", { source }),
   sendMessage: (conversationId: string, text: string, attachments: string[], images: PastedImage[]) =>

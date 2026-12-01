@@ -72,6 +72,7 @@ pub fn run() {
             commands::set_conversation_mode,
             commands::send_message,
             commands::copy_image,
+            commands::read_image,
             commands::inject_message,
             commands::list_tasks,
             commands::save_task,

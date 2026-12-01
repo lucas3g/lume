@@ -3,8 +3,10 @@
   import { slide } from "svelte/transition";
   import { formatDuration } from "../format";
   import { liveClock, useLiveClock } from "../state/clock.svelte";
-  import { pullRequests, summarize, type ToolItem } from "../tools";
+  import { pullRequests, readImages, summarize, type ToolItem } from "../tools";
+  import type { PastedImage } from "../types";
   import PrCard from "./PrCard.svelte";
+  import ReadImages from "./ReadImages.svelte";
 
   interface Props {
     items: ToolItem[];
@@ -16,8 +18,10 @@
     rail?: boolean;
     /** Cada ação, desenhada por quem usa o grupo. */
     row: Snippet<[ToolItem]>;
+    /** Abre em tamanho grande uma imagem que o agente leu. */
+    onimage?: (image: PastedImage) => void;
   }
-  let { items, live = false, since = null, rail = false, row }: Props = $props();
+  let { items, live = false, since = null, rail = false, row, onimage }: Props = $props();
 
   // Aberto enquanto trabalha; sequências já concluídas começam recolhidas. A escolha do usuário vale.
   let chosen = $state<boolean | null>(null);
@@ -31,6 +35,7 @@
   const start = $derived(since ?? items.find((i) => i.running)?.running?.startedAt ?? null);
   const count = $derived(items.length === 1 ? "1 ação" : `${items.length} ações`);
   const prs = $derived(live ? [] : pullRequests(items));
+  const images = $derived(readImages(items));
 
   $effect(() => {
     if (live) return useLiveClock();
@@ -66,6 +71,9 @@
     {#each prs as pr (pr.number)}
       <PrCard {pr} />
     {/each}
+    {#if images.length}
+      <ReadImages {images} onopen={onimage} />
+    {/if}
   </div>
 </section>
 

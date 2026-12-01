@@ -183,6 +183,26 @@ pub async fn copy_image(app: App<'_>, source: ImageSource) -> AppResult<()> {
         .map_err(|e| AppError(e.to_string()))?
 }
 
+/// Imagem do disco que o agente leu (ex.: um print que ele mesmo gerou), para exibir no chat.
+#[derive(Serialize)]
+pub struct ImageFile {
+    name: String,
+    media_type: String,
+    data: String,
+}
+
+#[tauri::command]
+pub async fn read_image(path: String) -> AppResult<ImageFile> {
+    use crate::application::ports::FileLoader;
+    let file = tauri::async_runtime::spawn_blocking(move || crate::infrastructure::files::FsFileLoader.load(&path))
+        .await
+        .map_err(|e| AppError(e.to_string()))??;
+    if file.kind != AttachmentKind::Image {
+        return Err(AppError(format!("{}: não é uma imagem.", file.name)));
+    }
+    Ok(ImageFile { name: file.name, media_type: file.media_type, data: file.data })
+}
+
 /// Imagem colada no campo de mensagem: já chega com o conteúdo em base64.
 #[derive(Deserialize)]
 pub struct PastedImage {

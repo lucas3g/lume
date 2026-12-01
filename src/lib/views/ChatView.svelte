@@ -671,7 +671,7 @@
             <PlanRecord tool={block.tool} version={block.version} />
           {:else if block.kind === "tools"}
             {@const live = block.key === liveGroupKey}
-            <ToolGroup items={block.items} {live} since={live ? turn?.toolsSince : null} rail={railAfter(i)}>
+            <ToolGroup items={block.items} {live} since={live ? turn?.toolsSince : null} rail={railAfter(i)} onimage={(image) => openImage({ image, messageId: 0, index: 0 })}>
               {#snippet row(item)}
                 {@const tool = item.tool}
                 {#if isAgentTool(tool.name) && tool.id}
