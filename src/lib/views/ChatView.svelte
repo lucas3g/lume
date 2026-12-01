@@ -452,6 +452,8 @@
   async function submit() {
     if (!canSend || rewriting) return;
     rewriteError = null;
+    // Mandou mensagem (inclusive para a fila, com o agente trabalhando): volta a acompanhar o fim.
+    pinned = true;
     const text = draft.trim();
     const files = attachments;
     const images = pasted.map(({ name, media_type, data }) => ({ name, media_type, data }));
