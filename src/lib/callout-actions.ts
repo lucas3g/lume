@@ -23,10 +23,49 @@ const COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-
 const taskItems = (root: HTMLElement) =>
   [...root.querySelectorAll<HTMLElement>(":scope > .callout.act > .co-body > ul > li, :scope > .callout.act > .co-body > ol > li")];
 
+/** Cartões (tipo + título) do trecho ao vivo mais recente, por posição, à espera da resposta gravada
+ *  que os redesenha. Cada posição guarda só o título mais recente; um cartão já reconhecido sai. */
+let fromLive: (string | undefined)[] = [];
+/** Quantos cartões cada área já mostrou. */
+const shownIn = new WeakMap<HTMLElement, number>();
+
+/** O HTML é refeito a cada pedaço do texto ao vivo e de novo quando a resposta é gravada: sem isto a
+ *  entrada dos cartões recomeçaria a cada vez e eles piscariam. Só os cartões novos animam. */
+function settle(root: HTMLElement, live: boolean): void {
+  const cards = root.querySelectorAll<HTMLElement>(":scope > .callout");
+  const before = shownIn.get(root);
+  // Novo trecho ao vivo: o que sobrou de um anterior (cancelado, de outra conversa) não vale mais.
+  if (live && before === undefined) fromLive = [];
+  cards.forEach((card, index) => {
+    const key = `${card.dataset.callout}|${card.querySelector(".co-t")?.textContent ?? ""}`;
+    if (live) fromLive[index] = key;
+    if (index < (before ?? 0) || (!live && takeLive(key))) card.classList.add("entered");
+  });
+  shownIn.set(root, cards.length);
+}
+
+/** O último pedaço do texto ao vivo pode nem chegar a ser desenhado (o quadro é descartado quando a
+ *  resposta é gravada): um título visto pela metade também conta. */
+function takeLive(key: string): boolean {
+  const at = fromLive.findIndex((seen) => seen !== undefined && key.startsWith(seen));
+  if (at < 0) return false;
+  fromLive[at] = undefined;
+  return true;
+}
+
+/** Anexo (`{@attach}`) da área do texto ao vivo. */
+export function liveCallouts(content: string) {
+  return (root: HTMLElement) => {
+    void content;
+    settle(root, true);
+  };
+}
+
 /** Anexo (`{@attach}`) da área da resposta. */
 export function callouts(options: CalloutOptions) {
   return (root: HTMLElement) => {
     void options.content;
+    settle(root, false);
     const { conversation, message } = options;
     const markable = !!conversation && message > 0;
     const cleanup: (() => void)[] = [];

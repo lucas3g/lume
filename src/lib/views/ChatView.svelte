@@ -16,7 +16,7 @@
   import { tick, untrack } from "svelte";
   import { cubicOut } from "svelte/easing";
   import { actionsIn, calloutsIn, suggestionsIn } from "../callouts";
-  import { callouts } from "../callout-actions";
+  import { callouts, liveCallouts } from "../callout-actions";
   import Minimap from "../components/Minimap.svelte";
   import PlanRecord from "../components/PlanRecord.svelte";
   import Recap from "../components/Recap.svelte";
@@ -776,7 +776,10 @@
               <div class="context" title={turn.context.join("\n")}>{contextLabel(turn.context.length)}</div>
             {/if}
             {#if turn.text}
-              <div class="markdown">{@html renderStreamingMarkdown(liveText)}</div>
+              <!-- Outra conversa, outra área: a contagem de cartões já mostrados recomeça. -->
+              {#key chat.activeId}
+                <div class="markdown" {@attach liveCallouts(liveText)}>{@html renderStreamingMarkdown(liveText)}</div>
+              {/key}
             {/if}
             <!-- Com a sequência de ações à vista, ela já mostra o trabalho; aqui só o que pede atenção. -->
             {#if !turn.waiting && (turn.status || !turn.text) && (!liveGroupKey || chat.permissions[chat.activeId ?? ""])}
@@ -1140,6 +1143,8 @@
   .markdown :global(.callout.note) { --tone: var(--note); --tone-solid: var(--note-bg); --tone-line: var(--note-line); }
   .markdown :global(.callout.bad) { --tone: var(--bad); --tone-solid: var(--bad-solid); --tone-line: var(--bad-line); }
   .markdown :global(.callout::before) { content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; padding: 1px; background: conic-gradient(from var(--ang), transparent 0 70%, var(--tone) 85%, transparent 100%); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); opacity: 0; animation: sweep 1.8s var(--ease) 0.15s; pointer-events: none; }
+  /* Já entrou na tela antes de o HTML ser refeito: não anima de novo. */
+  .markdown :global(.callout.entered), .markdown :global(.callout.entered::before) { animation: none; }
   .markdown :global(.co-head) { display: flex; align-items: center; gap: 12px; list-style: none; }
   .markdown :global(summary.co-head) { cursor: pointer; }
   .markdown :global(summary.co-head::-webkit-details-marker) { display: none; }
