@@ -214,6 +214,7 @@ impl Container {
                 settings: store.clone(),
                 events: events.clone(),
                 account_connectors: Arc::new(ClaudeCliConnectors::new(cli.clone())),
+                downloader: Arc::new(crate::infrastructure::download::HttpDownloader),
                 chat_dir: chat_dir.to_string_lossy().into_owned(),
             },
             projects: ManageProjects {

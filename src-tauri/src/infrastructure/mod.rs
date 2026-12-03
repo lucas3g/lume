@@ -6,6 +6,7 @@ pub mod claude_cli;
 pub mod cli_output;
 pub mod clipboard;
 pub mod codex_cli;
+pub mod download;
 pub mod providers;
 pub mod files;
 pub mod git_cli;

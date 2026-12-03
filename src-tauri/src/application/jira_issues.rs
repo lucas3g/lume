@@ -3,19 +3,19 @@
 
 use super::{
     extensions::{known_servers, remember_servers},
-    ports::{AccountConnectors, AccountRepository, ChatEngine, Clock, EventSink, Settings},
+    ports::{AccountConnectors, AccountRepository, ChatEngine, Clock, Downloader, EventSink, Settings},
     send_message::DEFAULT_LIMIT_SECONDS,
     AppError, AppResult, TurnControl,
 };
 use crate::domain::{
     account::{pick_next, Provider},
-    chat::{TurnEnd, TurnRequest},
+    chat::{Attachment, AttachmentKind, TurnEnd, TurnRequest},
     extension::{cli_server_key, server_deny_rule},
     jira::{
-        boards_system_prompt, brief_system_prompt, issues_jql, issues_system_prompt, parse_boards, parse_brief, parse_issue_list, JiraBoards,
-        JiraIssueList, JiraTaskBrief,
+        boards_system_prompt, brief_system_prompt, images_system_prompt, issues_jql, issues_system_prompt, parse_boards, parse_brief,
+        parse_issue_list, parse_task_images, JiraBoards, JiraIssueList, JiraTaskBrief,
     },
-    pipeline::normalize_jira_key,
+    pipeline::{normalize_jira_key, MAX_IMAGES, MAX_IMAGE_BYTES},
 };
 use std::{sync::Arc, time::Duration};
 
@@ -36,6 +36,13 @@ pub const JIRA_BRIEF_TOOLS: [&str; 7] = [
     "mcp__claude_ai_Atlassian__searchJiraIssuesUsingJql",
     "mcp__claude_ai_Atlassian__getConfluenceContent",
     "mcp__claude_ai_Atlassian__getLoomObjectsContent",
+    "mcp__claude_ai_Atlassian__executeRead",
+];
+
+/// Ferramentas para achar as imagens da task e gerar o link de download de cada uma.
+pub const JIRA_IMAGE_TOOLS: [&str; 3] = [
+    "mcp__claude_ai_Atlassian__getAccessibleAtlassianResources",
+    "mcp__claude_ai_Atlassian__getJiraIssue",
     "mcp__claude_ai_Atlassian__executeRead",
 ];
 
@@ -90,6 +97,8 @@ pub struct JiraIssues {
     pub events: Arc<dyn EventSink>,
     /// Para saber quais outros conectores bloquear quando ainda não houve verificação.
     pub account_connectors: Arc<dyn AccountConnectors>,
+    /// Baixa as imagens anexadas às tasks.
+    pub downloader: Arc<dyn Downloader>,
     /// Pasta neutra em que o turno roda.
     pub chat_dir: String,
 }
@@ -148,6 +157,35 @@ impl JiraIssues {
             Ok(None) => Err(AppError("O modelo não devolveu um texto para a task. Tente de novo.".into())),
             Err(reason) => Err(unreadable(&reason)),
         }
+    }
+
+    /// Imagens anexadas à task (prints, layouts), para os bots da esteira verem. O conector gera um
+    /// link temporário de cada uma e o app baixa; uma que falhar fica de fora.
+    pub async fn images(&self, key: &str, site: Option<&str>) -> AppResult<Vec<Attachment>> {
+        let key = normalize_jira_key(key).ok_or_else(|| AppError("Chave do Jira inválida (ex.: LUME-142).".into()))?;
+        let ask = Ask { model: LIST_MODEL, effort: "low", tools: &JIRA_IMAGE_TOOLS, timeout: LIST_TIMEOUT };
+        let system = images_system_prompt(&key, site, MAX_IMAGES, MAX_IMAGE_BYTES);
+        let (text, _) = self.ask(&format!("Busque as imagens anexadas à task {key}."), system, ask).await?;
+        let links = match parse_task_images(&text, MAX_IMAGES) {
+            Ok(Some(links)) => links,
+            Ok(None) => return Err(AppError("O Jira não respondeu numa forma legível. Tente de novo.".into())),
+            Err(reason) => return Err(unreadable(&reason)),
+        };
+        let downloader = self.downloader.clone();
+        let images = tokio::task::spawn_blocking(move || {
+            use base64::Engine;
+            links
+                .into_iter()
+                .filter_map(|link| {
+                    let bytes = downloader.download(&link.url, MAX_IMAGE_BYTES).ok().filter(|b| !b.is_empty())?;
+                    let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                    Some(Attachment { name: link.name, kind: AttachmentKind::Image, media_type: link.media_type, data })
+                })
+                .collect()
+        })
+        .await
+        .map_err(|e| AppError(e.to_string()))?;
+        Ok(images)
     }
 
     /// Roda um turno curto de consulta e devolve a resposta e a conta que respondeu.
@@ -247,6 +285,7 @@ mod tests {
             settings: world.store.clone(),
             events: world.events.clone(),
             account_connectors: Arc::new(FakeAccountConnectors::default()),
+            downloader: Arc::new(FakeDownloader),
             chat_dir: "/tmp".into(),
         }
     }
@@ -283,6 +322,7 @@ mod tests {
             settings: world.store.clone(),
             events: world.events.clone(),
             account_connectors: Arc::new(FakeAccountConnectors::default()),
+            downloader: Arc::new(FakeDownloader),
             chat_dir: "/tmp".into(),
         };
         let list = uc.list(None, &[]).await.unwrap();
@@ -305,6 +345,7 @@ mod tests {
             settings: world.store.clone(),
             events: world.events.clone(),
             account_connectors: Arc::new(FakeAccountConnectors::default()),
+            downloader: Arc::new(FakeDownloader),
             chat_dir: "/tmp".into(),
         };
         assert_eq!(uc.list(None, &[]).await.unwrap().account_id.as_deref(), Some("b"));
@@ -317,6 +358,30 @@ mod tests {
         let engine = ScriptedEngine::new(|_, _| (vec![], TurnEnd::Done { session_id: None, text: r#"{"error":"conector ausente"}"#.into() }));
         let error = service(engine).list(None, &[]).await.unwrap_err();
         assert!(error.0.contains("conector ausente") && error.0.contains("Conectores"));
+    }
+
+    struct FakeDownloader;
+    impl Downloader for FakeDownloader {
+        fn download(&self, url: &str, _: usize) -> AppResult<Vec<u8>> {
+            if url.ends_with("/quebrada") { Err(AppError("404".into())) } else { Ok(b"PNG".to_vec()) }
+        }
+    }
+
+    #[tokio::test]
+    async fn downloads_the_images_attached_to_the_task() {
+        let engine = ScriptedEngine::new(|req, _| {
+            assert_eq!(req.allowed_tools, JIRA_IMAGE_TOOLS);
+            assert!(req.denied_tools.iter().any(|t| t.ends_with("__executeWrite")));
+            assert!(req.extra_system.as_deref().unwrap().contains("LOJA-7"));
+            let text = r#"{"images":[
+                {"name":"tela.png","type":"image/png","url":"https://api.media.atlassian.com/file/1/binary"},
+                {"name":"sumiu.png","type":"image/png","url":"https://api.media.atlassian.com/file/2/quebrada"}
+            ]}"#;
+            (vec![], TurnEnd::Done { session_id: None, text: text.into() })
+        });
+        let images = service(engine).images("loja-7", None).await.unwrap();
+        assert_eq!(images.len(), 1, "a que falhou fica de fora");
+        assert_eq!((images[0].name.as_str(), images[0].media_type.as_str(), images[0].data.as_str()), ("tela.png", "image/png", "UE5H"));
     }
 
     #[tokio::test]
@@ -359,6 +424,7 @@ mod tests {
             settings: world.store.clone(),
             events: world.events.clone(),
             account_connectors: Arc::new(FakeAccountConnectors::default()),
+            downloader: Arc::new(crate::infrastructure::download::HttpDownloader),
             chat_dir: std::env::temp_dir().to_string_lossy().into_owned(),
         };
         let boards = uc.boards().await.unwrap();
@@ -367,5 +433,26 @@ mod tests {
         let list = uc.list(None, &column.statuses).await.unwrap();
         eprintln!("{} tasks em {}: {:?}", list.issues.len(), column.name, list.issues.iter().map(|i| (&i.key, &i.status)).collect::<Vec<_>>());
         assert!(!list.issues.is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "consome uso da conta real e lê o Jira do conector; LUME_JIRA_IMAGE_TASK = task com imagem anexada"]
+    async fn real_connector_downloads_the_task_images() {
+        let key = std::env::var("LUME_JIRA_IMAGE_TASK").expect("LUME_JIRA_IMAGE_TASK");
+        let cli = crate::infrastructure::claude_cli::find_cli().expect("Claude Code instalado");
+        let world = World::with_accounts(vec![sample("maquina", 1)]);
+        let uc = JiraIssues {
+            engine: Arc::new(crate::infrastructure::claude_cli::engine::ClaudeCliEngine::new(cli)),
+            accounts: world.store.clone(),
+            clock: Arc::new(FixedClock(0)),
+            settings: world.store.clone(),
+            events: world.events.clone(),
+            account_connectors: Arc::new(FakeAccountConnectors::default()),
+            downloader: Arc::new(crate::infrastructure::download::HttpDownloader),
+            chat_dir: std::env::temp_dir().to_string_lossy().into_owned(),
+        };
+        let images = uc.images(&key, None).await.unwrap();
+        eprintln!("{:?}", images.iter().map(|i| (&i.name, &i.media_type, i.data.len())).collect::<Vec<_>>());
+        assert!(!images.is_empty() && images.iter().all(|i| i.data.starts_with("iVBOR") || i.media_type != "image/png"));
     }
 }

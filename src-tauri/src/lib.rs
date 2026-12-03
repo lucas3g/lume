@@ -103,6 +103,7 @@ pub fn run() {
             commands::list_jira_issues,
             commands::list_jira_boards,
             commands::brief_jira_task,
+            commands::jira_task_images,
             commands::draft_pipeline_request,
             commands::draft_chat_message,
             commands::connectors_elsewhere,

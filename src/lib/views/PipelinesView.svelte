@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { addPastedImages, type PreviewImage } from "../paste";
+  import { addPastedImages, MAX_PIPELINE_IMAGES, type PreviewImage } from "../paste";
   import { api, errorMessage } from "../api";
   import PipelineRunView from "../components/pipeline/PipelineRunView.svelte";
   import PipelineModelsCard from "../components/pipeline/PipelineModelsCard.svelte";
@@ -52,11 +52,41 @@
     briefError = null;
     const summary = picked.issue?.summary ?? "";
     if (!title.trim() || title === autoTitle) title = autoTitle = summary;
+    void loadTaskImages(picked);
   }
   function unpick() {
     task = null;
     briefError = null;
     if (title === autoTitle) title = autoTitle = "";
+    dropTaskImages();
+  }
+
+  /** Task cujas imagens anexadas estão sendo baixadas do Jira (vale só enquanto ela segue escolhida). */
+  let imagesKey = $state<string | null>(null);
+  const loadingImages = $derived(!!task && imagesKey === task.key);
+  let imagesError = $state<string | null>(null);
+  /** As imagens que vieram da task saem ao trocar ou tirar a task; as coladas ficam. */
+  function dropTaskImages() {
+    images = images.filter((i) => !i.fromJira);
+    imagesError = null;
+  }
+  /** Traz as imagens anexadas à task para junto das coladas: os bots que veem imagens recebem todas. */
+  async function loadTaskImages(picked: PickedTask) {
+    dropTaskImages();
+    const key = picked.key;
+    imagesKey = key;
+    try {
+      const found = await api.jiraTaskImages(key, picked.site);
+      if (task?.key !== key) return;
+      const room = MAX_PIPELINE_IMAGES - images.length;
+      const added = found.slice(0, Math.max(room, 0)).map((i) => ({ ...i, preview: `data:${i.media_type};base64,${i.data}`, fromJira: true }));
+      images = [...images, ...added];
+      if (found.length > added.length) imagesError = `A task tem ${found.length} imagens; couberam ${added.length} (máximo de ${MAX_PIPELINE_IMAGES}).`;
+    } catch (e) {
+      if (task?.key === key) imagesError = `Não deu para trazer as imagens da task: ${errorMessage(e)}`;
+    } finally {
+      if (imagesKey === key) imagesKey = null;
+    }
   }
 
   /** Task sendo lida no Jira para escrever o que fazer (vale só enquanto ela segue escolhida). */
@@ -109,8 +139,8 @@
   let config = $state<PipelineConfig | null>(null);
   /** Git da pasta do projeto escolhido; nulo enquanto carrega. */
   let git = $state<GitInfo | null>(null);
-  /** Imagens coladas na descrição, com a miniatura (data URL). */
-  let images = $state<PreviewImage[]>([]);
+  /** Imagens coladas na descrição ou anexadas à task (`fromJira`), com a miniatura (data URL). */
+  let images = $state<(PreviewImage & { fromJira?: boolean })[]>([]);
 
   /** Imagens coladas no campo viram anexos do pedido, com miniatura. */
   async function onPaste(event: ClipboardEvent) {
@@ -290,16 +320,21 @@
                 : "Descreva o problema ou a funcionalidade, com o que conta como pronto. Cole imagens aqui (prints de tela, layouts)."}></textarea>
             {#if briefError}<p class="error-text small" role="alert">{briefError}</p>{/if}
           </div>
+          {#if loadingImages && task}
+            <p class="muted small gen"><span class="spinner" aria-hidden="true"></span>Buscando as imagens anexadas à {task.key}…</p>
+          {:else if imagesError}
+            <p class="muted small">{imagesError}</p>
+          {/if}
           {#if images.length}
             <div class="thumbs" role="list" aria-label="Imagens coladas">
               {#each images as image, i (i)}
-                <span class="thumb" role="listitem" title={image.name}>
+                <span class="thumb" role="listitem" title={image.fromJira ? `${image.name} (anexada à task)` : image.name}>
                   <img src={image.preview} alt={image.name} />
                   <button type="button" aria-label={`Remover a imagem ${image.name}`} title={`Remover a imagem ${image.name}`} onclick={() => (images = images.filter((_, j) => j !== i))}>×</button>
                 </span>
               {/each}
             </div>
-            <p class="muted small">Triagem, Planejador e Implementador recebem as imagens; o Revisor vê só o diff.</p>
+            <p class="muted small">Triagem, Planejador e Implementador recebem as imagens (as coladas e as anexadas à task); o Revisor vê só o diff.</p>
           {/if}
           <p class="muted small">
             {#if task}
@@ -355,7 +390,9 @@
           </div>
           <p class="muted small">O texto da task é tratado como dado, não como instrução. Nenhum bot faz commit nem push: o commit fica com você no fim.</p>
           <div class="row">
-            <button type="submit" class="btn primary" disabled={busy || drafting || !projectId || (!task && !request.trim())}>Iniciar a esteira</button>
+            <button type="submit" class="btn primary" disabled={busy || drafting || loadingImages || !projectId || (!task && !request.trim())}>
+              {loadingImages ? "Buscando as imagens da task…" : "Iniciar a esteira"}
+            </button>
           </div>
         {/if}
       </form>

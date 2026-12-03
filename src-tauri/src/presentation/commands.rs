@@ -836,6 +836,13 @@ pub async fn brief_jira_task(app: App<'_>, key: String, site: Option<String>) ->
     app.jira_issues.brief(&key, site.as_deref()).await
 }
 
+/// Imagens anexadas à task do Jira, para irem com o pedido da esteira (não salva).
+#[tauri::command]
+pub async fn jira_task_images(app: App<'_>, key: String, site: Option<String>) -> AppResult<Vec<ImageFile>> {
+    let images = app.jira_issues.images(&key, site.as_deref()).await?;
+    Ok(images.into_iter().map(|i| ImageFile { name: i.name, media_type: i.media_type, data: i.data }).collect())
+}
+
 /// Reescreve o título e o que fazer digitados (sem task do Jira) num pedido mais claro para a Triagem (não salva).
 #[tauri::command]
 pub async fn draft_pipeline_request(app: App<'_>, title: String, request: String, images: Option<Vec<PastedImage>>) -> AppResult<JiraTaskBrief> {
