@@ -575,13 +575,21 @@
     void refreshStatus(chat.activeId, isAgent);
   });
 
-  // Acompanha o fim da conversa enquanto a resposta chega, a menos que você tenha rolado para cima.
+  // Acompanha o fim da conversa enquanto a resposta chega, a menos que você tenha rolado para cima
+  // (um pedido de permissão novo desce até ele mesmo assim: ele espera você).
   // Qualquer coisa que aumente a conversa (texto, ferramentas, imagens, cartões) conta: quem observa é o tamanho.
   let threadEl = $state<HTMLElement>();
   let pinned = true;
+  let lastTop = 0;
   const toBottom = () => scroller?.scrollTo({ top: scroller.scrollHeight });
+  // Só rolar para cima solta o fim. Um evento de rolagem atrasado, chegando depois de um bloco alto
+  // (como o cartão de permissão), via a conversa "longe do fim" e parava de acompanhar.
   const onScroll = () => {
-    if (scroller) pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+    if (!scroller) return;
+    const top = scroller.scrollTop;
+    if (scroller.scrollHeight - top - scroller.clientHeight < 48) pinned = true;
+    else if (top < lastTop) pinned = false;
+    lastTop = top;
   };
   $effect(() => {
     if (!threadEl || !scroller) return;
@@ -595,6 +603,15 @@
   $effect(() => {
     void chat.activeId;
     pinned = true;
+  });
+  // Um pedido de permissão espera você: desce até ele (o plano tem seu próprio atalho no topo).
+  let lastRequest = "";
+  $effect(() => {
+    if (permission && permission.tool !== EXIT_PLAN && permission.requestId !== lastRequest) {
+      lastRequest = permission.requestId;
+      pinned = true;
+      void tick().then(toBottom);
+    }
   });
   $effect(() => {
     if (chat.messages.at(-1)?.role === "user") pinned = true;
