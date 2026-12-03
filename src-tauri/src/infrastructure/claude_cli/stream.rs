@@ -194,7 +194,9 @@ fn parse_task(v: &Value) -> Option<TurnEvent> {
     let text = |key: &str| v[key].as_str().unwrap_or_default().to_owned();
     let step = match v["subtype"].as_str()? {
         // Tarefas de outros tipos (ex.: comandos do terminal) não são subagentes, mas já podem ir para segundo plano.
-        "task_started" if !v["task_type"].as_str().is_some_and(|t| t.contains("agent")) => return Some(TurnEvent::ToolTask(parent)),
+        "task_started" if !v["task_type"].as_str().is_some_and(|t| t.contains("agent")) => {
+            return Some(TurnEvent::ToolTask(parent, v["is_backgrounded"].as_bool().unwrap_or(false)));
+        }
         "task_started" => SubagentStep::Started {
             description: text("description"),
             agent_type: text("subagent_type"),
@@ -488,7 +490,9 @@ mod tests {
         assert_eq!(parse_line(progress), [sub(SubagentStep::Progress { description: "Reading a.txt".into() })]);
         assert_eq!(parse_line(done), [sub(SubagentStep::Finished { status: "completed".into(), summary: "hello".into() })]);
         let shell = r#"{"type":"system","subtype":"task_started","task_id":"b1","tool_use_id":"t8","task_type":"local_bash"}"#;
-        assert_eq!(parse_line(shell), [TurnEvent::ToolTask("t8".into())], "comandos não são subagentes, mas podem ir para segundo plano");
+        assert_eq!(parse_line(shell), [TurnEvent::ToolTask("t8".into(), false)], "comandos não são subagentes, mas podem ir para segundo plano");
+        let in_background = r#"{"type":"system","subtype":"task_started","tool_use_id":"t7","task_type":"local_bash","is_backgrounded":true}"#;
+        assert_eq!(parse_line(in_background), [TurnEvent::ToolTask("t7".into(), true)]);
         assert!(parse_line(r#"{"type":"system","subtype":"task_updated","task_id":"a1"}"#).is_empty());
     }
 

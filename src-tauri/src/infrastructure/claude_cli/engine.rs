@@ -252,7 +252,8 @@ impl ChatEngine for ClaudeCliEngine {
                     return TurnEnd::Cancelled;
                 }
                 // Reinicia a cada volta do laço: conta o tempo desde a última atividade.
-                _ = tokio::time::sleep(BACKGROUND_IDLE), if awaiting && stdin.is_some() && unread.is_empty() => {
+                // Um pedido de autorização esperando por você não conta como silêncio: fechar a entrada o cancelaria.
+                _ = tokio::time::sleep(BACKGROUND_IDLE), if awaiting && stdin.is_some() && unread.is_empty() && pending.is_empty() => {
                     stdin = None;
                 }
                 Some(decision) = control.decisions.recv() => {
@@ -297,7 +298,10 @@ impl ChatEngine for ClaudeCliEngine {
                             }
                             // Só interessa o eco das mensagens mandadas no meio do turno.
                             TurnEvent::UserRead(id) if !unread.remove(id) => continue,
-                            TurnEvent::Subagent { parent, step: SubagentStep::Started { background: true, .. } } => {
+                            // Um comando do terminal em segundo plano também segura o processo: quando ele
+                            // termina, o agente volta a trabalhar e pode precisar pedir autorização.
+                            TurnEvent::Subagent { parent, step: SubagentStep::Started { background: true, .. } }
+                            | TurnEvent::ToolTask(parent, true) => {
                                 background.insert(parent.clone());
                             }
                             TurnEvent::Subagent { parent, step: SubagentStep::Finished { .. } } => {
@@ -550,6 +554,37 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "consome uso da conta real"]
+    async fn real_cli_asks_permission_after_a_background_command_ends() {
+        let dir = std::env::temp_dir().join(format!("lume-bg-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut req = request(
+            "Rode exatamente `sleep 8` com a ferramenta Bash usando run_in_background: true e responda só 'iniciado'. \
+             Quando for avisado de que o comando terminou, rode exatamente `touch feito.txt` com a ferramenta Bash.",
+            None,
+        );
+        req.cwd = dir.to_string_lossy().into_owned();
+        req.tools = "Bash".into();
+        req.interactive = true;
+        req.allowed_tools = vec!["Bash(sleep:*)".into()];
+        let (mut control, _handle) = TurnControl::new();
+        let answer = control.answer.clone();
+        let mut asked = vec![];
+        let end = engine()
+            .run_turn(&req, &mut control, &mut |e| {
+                if let TurnEvent::Permission { request_id, input, .. } = e {
+                    asked.push(input.clone());
+                    answer.send(PermissionDecision::new(request_id, true)).unwrap();
+                }
+            })
+            .await;
+        assert!(matches!(end, TurnEnd::Done { .. }), "{end:?}");
+        assert!(asked.iter().any(|i| i.contains("touch")), "o pedido chegou depois do comando: {asked:?}");
+        assert!(dir.join("feito.txt").exists(), "a autorização foi entregue e o comando rodou");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    #[ignore = "consome uso da conta real"]
     async fn real_cli_moves_a_running_command_to_the_background() {
         let mut req = request("Use a ferramenta Bash (sem run_in_background) para rodar: sleep 12; echo pronto. Quando o comando terminar, responda só com a palavra FIM.", None);
         req.tools = "Bash".into();
@@ -563,7 +598,7 @@ mod tests {
         let end = engine()
             .run_turn(&req, &mut control, &mut |e| match e {
                 // Só o primeiro comando: o modelo pode rodar outros para esperar por ele.
-                TurnEvent::ToolTask(id) if !sent => {
+                TurnEvent::ToolTask(id, _) if !sent => {
                     sent = true;
                     background.send((id.clone(), tokio::sync::oneshot::channel().0)).unwrap();
                 }

@@ -650,7 +650,7 @@ impl SendMessage {
                 self.emit(conversation_id, ChatEvent::Waiting { text });
             }
             TurnEvent::Tool(name) => self.emit(conversation_id, ChatEvent::Tool { name: name.clone() }),
-            TurnEvent::ToolTask(id) => self.emit(conversation_id, ChatEvent::ToolTask { id: id.clone() }),
+            TurnEvent::ToolTask(id, _) => self.emit(conversation_id, ChatEvent::ToolTask { id: id.clone() }),
             TurnEvent::Rate(rate) => {
                 if self.accounts.set_usage(account_id, rate).is_ok() {
                     self.events.accounts_changed();
