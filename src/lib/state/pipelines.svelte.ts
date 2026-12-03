@@ -3,6 +3,8 @@
 import { api } from "../api";
 import type { JiraIssue, Message, PastedImage, PipelineDetail, PipelineRun, StageRun } from "../types";
 import { loadConversations } from "./chat.svelte";
+import { isWaitingYou } from "../pipeline";
+import { chimeWaiting } from "../sound";
 
 export const pipelines = $state({
   list: [] as PipelineRun[],
@@ -27,8 +29,17 @@ export const pipelines = $state({
   } | null,
 });
 
+let loadSeq = 0;
+
 export async function loadPipelines(): Promise<void> {
-  pipelines.list = await api.listPipelines();
+  const seq = ++loadSeq;
+  const list = await api.listPipelines();
+  if (seq !== loadSeq) return; // uma recarga mais nova já pediu a lista: esta resposta está velha
+  // Avisa só na passagem para "esperando você", não a cada atualização enquanto espera. A comparação fica
+  // aqui, e não em quem recebe o evento: qualquer recarga da lista pode ser a primeira a ver a passagem.
+  const before = new Map(pipelines.list.map((p) => [p.id, p.status]));
+  if (list.some((p) => isWaitingYou(p.status) && before.has(p.id) && before.get(p.id) !== p.status)) chimeWaiting();
+  pipelines.list = list;
 }
 
 /** Recarrega a execução aberta e as mensagens das etapas que ainda não foram lidas ou estão rodando. */

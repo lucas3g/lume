@@ -102,7 +102,7 @@ export interface HistoryStatus {
   desktop_sessions: number;
 }
 
-export type FlagKey = "auto_switch" | "notify_switch" | "use_history" | "switch_early" | "notify_desktop" | "resume_on_reset";
+export type FlagKey = "auto_switch" | "notify_switch" | "use_history" | "switch_early" | "notify_desktop" | "resume_on_reset" | "sound_effects";
 export type Flags = Record<FlagKey, boolean>;
 
 /** Passo de um subagente, como o núcleo envia e grava. */

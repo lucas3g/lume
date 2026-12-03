@@ -6,6 +6,7 @@ import { loadProjects } from "./projects.svelte";
 import { parseInput, parseToolUse, type RunningTool } from "../tools";
 import { designUrl } from "../pipeline";
 import { forgetMemos } from "../memo";
+import { chimeWaiting } from "../sound";
 import { isStageConversation } from "./pipelines.svelte";
 import { applySubagentStep, forgetSubagents, loadSubagents, settleSubagents } from "./subagents.svelte";
 
@@ -536,6 +537,8 @@ export function handleChatEvent(event: ChatEvent): void {
       break;
     case "permission": {
       const request = { requestId: event.request_id, tool: event.tool, input: event.input };
+      const known = chat.permissions[id]?.requestId === request.requestId || chat.permissionQueue[id]?.some((p) => p.requestId === request.requestId);
+      if (!known) chimeWaiting();
       // Já há um pedido na tela: este espera a vez, em vez de tomar o lugar dele.
       if (chat.permissions[id] && chat.permissions[id].requestId !== request.requestId) {
         chat.permissionQueue[id] = [...(chat.permissionQueue[id] ?? []), request];

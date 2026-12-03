@@ -2,6 +2,7 @@
   import { api, errorMessage } from "../api";
   import { setPipelineView, ui, type PipelineViewMode } from "../state/ui.svelte";
   import { checkForUpdate, installUpdate, updates } from "../state/updates.svelte";
+  import SettingRow from "../components/SettingRow.svelte";
 
   /** Situação da atualização, em uma frase. */
   const updateText = $derived.by(() => {
@@ -73,6 +74,11 @@
       </div>
       {#if updates.checkError}<p class="error-text" role="alert">Não deu para procurar: {updates.checkError}</p>{/if}
       {#if updates.installError}<p class="error-text" role="alert">Não deu para atualizar: {updates.installError}</p>{/if}
+    </section>
+
+    <section class="card panel" aria-labelledby="sounds-title">
+      <h2 class="section-title" id="sounds-title">Sons</h2>
+      <SettingRow flag="sound_effects" title="Efeitos sonoros" description="Toca um som discreto quando o chat ou um bot da esteira precisa de uma ação sua." />
     </section>
 
     <section class="card panel" aria-labelledby="pipeline-view-title">

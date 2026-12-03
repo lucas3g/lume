@@ -57,7 +57,9 @@ pub mod flags {
     pub const NOTIFY_DESKTOP: &str = "notify_desktop";
     /// Com todas as contas no limite, continuar sozinho (conversa e esteira) quando uma voltar.
     pub const RESUME_ON_RESET: &str = "resume_on_reset";
-    pub const ALL: [&str; 6] = [AUTO_SWITCH, NOTIFY_SWITCH, USE_HISTORY, SWITCH_EARLY, NOTIFY_DESKTOP, RESUME_ON_RESET];
+    /// Som discreto quando o chat ou a esteira esperam uma ação do usuário.
+    pub const SOUND_EFFECTS: &str = "sound_effects";
+    pub const ALL: [&str; 7] = [AUTO_SWITCH, NOTIFY_SWITCH, USE_HISTORY, SWITCH_EARLY, NOTIFY_DESKTOP, RESUME_ON_RESET, SOUND_EFFECTS];
 }
 
 /// Preferências de interface guardadas como texto.
