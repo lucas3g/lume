@@ -332,9 +332,11 @@ impl SendMessage {
             let mut stalled: Option<String> = None;
             let end = {
                 let mut listen = |event: &TurnEvent| {
-                    // Fora da esteira, criar ou alterar um artifact sempre passa por você; só as consultas seguem sozinhas.
+                    // Fora da esteira, criar ou alterar um artifact passa por você, a não ser no modo de aceitar
+                    // edições (ou sem permissões); as consultas seguem sozinhas.
+                    let edits_pass = matches!(setup.permission_mode.as_str(), "acceptEdits" | "bypassPermissions");
                     let approved = matches!(event, TurnEvent::Permission { tool, input, .. }
-                        if if setup.design && tool == ARTIFACT_TOOL { artifact_reads_only(input) }
+                        if if setup.design && tool == ARTIFACT_TOOL { edits_pass || artifact_reads_only(input) }
                         else { self.is_tool_allowed(conversation_id, tool) || self.auto_approves(conversation_id, tool, input) });
                     let asks_you = matches!(event, TurnEvent::Permission { .. }) && !approved;
                     if let Ok(mut w) = watch.lock() {
@@ -1290,6 +1292,18 @@ mod tests {
         assert_eq!(*decisions.lock().unwrap(), [PermissionDecision::new("r1", true)], "a consulta segue sozinha");
         let asked: Vec<String> = world.events.chat_events().iter().filter_map(|e| match e { ChatEvent::Permission { request_id, .. } => Some(request_id.clone()), _ => None }).collect();
         assert_eq!(asked, ["r2"], "publicar pergunta mesmo com o Artifact liberado na conversa");
+    }
+
+    #[tokio::test]
+    async fn artifact_changes_pass_when_edits_are_accepted() {
+        let ask = TurnEvent::Permission { request_id: "r1".into(), tool: ARTIFACT_TOOL.into(), input: r#"{"action":"publish"}"#.into(), description: String::new() };
+        let world = World::with_accounts(vec![sample("a", 1)]);
+        world.store.set_permission_mode("c1", "acceptEdits").unwrap();
+        let engine = ScriptedEngine::new(move |_, _| (vec![ask.clone()], TurnEnd::Done { session_id: None, text: "ok".into() }));
+        let decisions = engine.decisions.clone();
+        use_case(&world, engine).execute("c1", "crie no Claude Design", &[], vec![], TurnControl::new().0).await.unwrap();
+        assert_eq!(*decisions.lock().unwrap(), [PermissionDecision::new("r1", true)]);
+        assert!(!world.events.chat_events().iter().any(|e| matches!(e, ChatEvent::Permission { .. })), "não pergunta");
     }
 
     #[tokio::test]

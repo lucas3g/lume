@@ -87,7 +87,8 @@ impl ClaudeCliEngine {
         }
         if request.design {
             // Fora da esteira, todo uso do Artifact passa pelo app, em qualquer modo de permissão (a regra
-            // `ask` vale até no bypassPermissions e no auto); o app aprova sozinho só as consultas.
+            // `ask` vale até no bypassPermissions e no auto); o app aprova sozinho as consultas e, no modo de
+            // aceitar edições (ou sem permissões), também o resto.
             cmd.args(["--settings", &format!(r#"{{"permissions":{{"ask":["{ARTIFACT_TOOL}"]}}}}"#)]);
         }
         if request.interactive {
