@@ -320,7 +320,11 @@ impl ChatEngine for ClaudeCliEngine {
                         // Uma mensagem que chegou no fim vira mais uma resposta no mesmo processo; e,
                         // com agentes em segundo plano, o usuário segue conversando enquanto eles trabalham.
                         // Quando o último termina, o CLI responde ao aviso dele e o turno fecha nesse resultado.
-                        let answered = matches!(event, TurnEvent::Result { .. }) && unread.is_empty();
+                        // A resposta a um aviso de tarefa só fecha o turno depois da resposta ao usuário (é como o
+                        // turno acaba quando o último agente em segundo plano termina). Antes dela, é o CLI
+                        // respondendo a um aviso ao retomar a sessão: a mensagem do usuário ainda vai ser lida,
+                        // e fechar a entrada aqui cancelaria todos os pedidos de autorização dela.
+                        let answered = matches!(event, TurnEvent::Result { from_task, .. } if !from_task || awaiting) && unread.is_empty();
                         observed.record(&event);
                         // Limite ou login vencido não espera os agentes em segundo plano: eles usam a
                         // mesma conta e também parariam. O turno acaba aqui e a próxima conta assume.
@@ -584,6 +588,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(matches!(end, TurnEnd::Done { .. }), "{end:?}");
         assert!(asked.iter().any(|i| i.contains("touch")), "o pedido chegou depois do comando: {asked:?}");
+        assert!(created, "a autorização foi entregue e o comando rodou");
+    }
+
+    #[tokio::test]
+    #[ignore = "consome uso da conta real"]
+    async fn real_cli_resumed_session_with_a_stopped_agent_still_asks_permission() {
+        let dir = std::env::temp_dir().join(format!("lume-resume-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 1. Um agente em segundo plano fica trabalhando e o processo é encerrado depois da resposta.
+        let mut req = request(
+            "Lance um Agent com run_in_background true (subagent_type general-purpose) que roda `sleep 120` no Bash e responde ok. \
+             Depois responda só 'lancei'.",
+            None,
+        );
+        req.cwd = dir.to_string_lossy().into_owned();
+        req.tools = "Bash,Agent".into();
+        req.allowed_tools = vec!["Agent".into(), "Bash(sleep:*)".into()];
+        let (mut control, _handle) = TurnControl::new();
+        let cancel = control.cancel.clone();
+        let mut session = None;
+        engine()
+            .run_turn(&req, &mut control, &mut |e| match e {
+                TurnEvent::Session(id) => session = Some(id.clone()),
+                TurnEvent::AwaitingBackground => cancel.notify_one(),
+                _ => {}
+            })
+            .await;
+        // 2. A retomada abre com o aviso do agente parado; o pedido de autorização tem que chegar.
+        let mut req = request("Rode exatamente `touch feito.txt` com a ferramenta Bash e responda só FIM.", session);
+        req.cwd = dir.to_string_lossy().into_owned();
+        req.tools = "Bash".into();
+        req.interactive = true;
+        let (mut control, _handle) = TurnControl::new();
+        let answer = control.answer.clone();
+        let end = engine()
+            .run_turn(&req, &mut control, &mut |e| {
+                if let TurnEvent::Permission { request_id, .. } = e {
+                    answer.send(PermissionDecision::new(request_id, true)).unwrap();
+                }
+            })
+            .await;
+        let created = dir.join("feito.txt").exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(end, TurnEnd::Done { .. }), "{end:?}");
         assert!(created, "a autorização foi entregue e o comando rodou");
     }
 

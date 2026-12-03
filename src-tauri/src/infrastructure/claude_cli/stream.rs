@@ -30,6 +30,7 @@ pub fn parse_line(line: &str) -> Vec<TurnEvent> {
                 is_error: v["is_error"].as_bool().unwrap_or(false),
                 text: result_text(&v),
                 session_id: v["session_id"].as_str().map(Into::into),
+                from_task: v["origin"]["kind"] == "task-notification",
             }])
             .collect(),
         _ => vec![],
@@ -295,7 +296,7 @@ impl Observed {
                 self.resets_at = rate.resets_at.or(rate.resets_5h);
             }
             TurnEvent::ApiError(e) if e.contains("rate_limit") => self.limited = true,
-            TurnEvent::Result { is_error, text, session_id } => {
+            TurnEvent::Result { is_error, text, session_id, .. } => {
                 if session_id.is_some() {
                     self.session_id = session_id.clone();
                 }
@@ -544,7 +545,9 @@ mod tests {
         let result = r#"{"type":"result","is_error":false,"result":"ok","usage":{"iterations":[{"input_tokens":2,"output_tokens":4,"cache_read_input_tokens":11875,"cache_creation_input_tokens":6472}]},"modelUsage":{"claude-haiku-5-5":{"contextWindow":1000000}}}"#;
         let events = parse_line(result);
         assert_eq!(events[0], TurnEvent::Context { used_tokens: 18353, window_tokens: 1_000_000 });
-        assert!(matches!(events.last(), Some(TurnEvent::Result { is_error: false, .. })));
+        assert!(matches!(events.last(), Some(TurnEvent::Result { is_error: false, from_task: false, .. })));
+        let notice = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"","session_id":"s1","origin":{"kind":"task-notification"}}"#;
+        assert!(matches!(parse_line(notice).last(), Some(TurnEvent::Result { from_task: true, .. })), "resposta a um aviso de tarefa");
     }
 
     #[test]

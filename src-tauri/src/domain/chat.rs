@@ -278,6 +278,9 @@ pub enum TurnEvent {
         is_error: bool,
         text: String,
         session_id: Option<String>,
+        /// Resposta do CLI a um aviso de tarefa em segundo plano, não à mensagem do usuário (ex.: ao
+        /// retomar uma sessão, o aviso de um agente que a sessão anterior deixou parado).
+        from_task: bool,
     },
 }
 

@@ -173,7 +173,7 @@ mod tests {
         // Os agentes em segundo plano mandam notícias e depois ficam calados: segue pausado.
         w.see(&TurnEvent::SubagentDelta("lendo".into()), false, t0);
         assert_eq!(w.deadline(), None);
-        w.see(&TurnEvent::Result { is_error: false, text: String::new(), session_id: None }, false, t0);
+        w.see(&TurnEvent::Result { is_error: false, text: String::new(), session_id: None, from_task: false }, false, t0);
         assert_eq!(w.deadline(), Some(t0 + SILENCE_LIMIT));
     }
 
