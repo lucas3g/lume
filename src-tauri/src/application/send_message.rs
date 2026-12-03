@@ -281,6 +281,14 @@ impl SendMessage {
             };
             let resume = session.clone().filter(|_| !foreign_session);
             let carry_on = continuing && resume.is_some();
+            // A resposta já foi entregue: sem como continuar a sessão, a pergunta não é refeita nesta conta.
+            if background_left && !carry_on {
+                let notice = format!("A conta {} não pode continuar a sessão; os agentes em segundo plano não terminaram.", account.name);
+                self.conversations.add_message(conversation_id, ROLE_NOTICE, &notice, None, None)?;
+                self.emit(conversation_id, ChatEvent::Notice { text: notice });
+                self.emit(conversation_id, ChatEvent::Done { text: String::new() });
+                return Ok(());
+            }
             let prompt = match &resume {
                 Some(_) if carry_on && stall_note.is_some() => resume_prompt(stall_note.as_deref().unwrap_or_default()),
                 Some(_) if carry_on && background_left => CONTINUE_BACKGROUND_PROMPT.to_owned(),
@@ -404,8 +412,9 @@ impl SendMessage {
 
             // Com a resposta já entregue, um limite ou login vencido no fim (enquanto os agentes em segundo
             // plano trabalhavam) passa para a conta seguinte, que retoma os agentes na mesma sessão.
-            background_left = journal.answered && matches!(end, TurnEnd::Limited { .. } | TurnEnd::AuthError(_));
-            if background_left {
+            let cut = journal.answered && matches!(end, TurnEnd::Limited { .. } | TurnEnd::AuthError(_));
+            background_left |= cut;
+            if cut {
                 remember_standing();
                 self.record_segment(conversation_id, &account.id, &mut journal);
             }
@@ -435,6 +444,14 @@ impl SendMessage {
                     self.accounts.set_limited(&account.id, Some(until))?;
                     self.events.accounts_changed();
                     self.emit(conversation_id, ChatEvent::Reset);
+                    if !self.settings.flag(flags::AUTO_SWITCH, true) && background_left {
+                        // A resposta já foi entregue: termina com um aviso, não com erro.
+                        let notice = format!("A conta {} atingiu o limite antes de os agentes em segundo plano terminarem.", account.name);
+                        self.conversations.add_message(conversation_id, ROLE_NOTICE, &notice, None, None)?;
+                        self.emit(conversation_id, ChatEvent::Notice { text: notice });
+                        self.emit(conversation_id, ChatEvent::Done { text: String::new() });
+                        return Ok(());
+                    }
                     if !self.settings.flag(flags::AUTO_SWITCH, true) {
                         let message = format!(
                             "A conta {} atingiu o limite e a troca automática está desligada.",
@@ -1292,6 +1309,40 @@ mod tests {
         assert_eq!(*decisions.lock().unwrap(), [PermissionDecision::new("r1", true)], "a consulta segue sozinha");
         let asked: Vec<String> = world.events.chat_events().iter().filter_map(|e| match e { ChatEvent::Permission { request_id, .. } => Some(request_id.clone()), _ => None }).collect();
         assert_eq!(asked, ["r2"], "publicar pergunta mesmo com o Artifact liberado na conversa");
+    }
+
+    #[tokio::test]
+    async fn without_auto_switch_an_answered_question_ends_with_a_notice() {
+        let world = World::with_accounts(vec![sample("pessoal", 1), sample("trabalho", 2)]);
+        world.store.set_flag(flags::AUTO_SWITCH, false).unwrap();
+        let engine = ScriptedEngine::new(|_, call| {
+            assert_eq!(call, 1, "sem troca automática, nenhuma outra conta assume");
+            let events = vec![TurnEvent::Session("s1".into()), TurnEvent::Delta("Agente lançado.".into()), TurnEvent::AwaitingBackground];
+            (events, TurnEnd::Limited { resets_at: Some(5000) })
+        });
+        use_case(&world, engine).execute("c1", "olá", &[], vec![], TurnControl::new().0).await.unwrap();
+        let roles: Vec<String> = world.store.messages("c1").unwrap().into_iter().map(|m| m.role).collect();
+        assert_eq!(roles, ["user", "assistant", "notice"]);
+        let events = world.events.chat_events();
+        assert!(events.contains(&ChatEvent::Done { text: String::new() }));
+        assert!(!events.iter().any(|e| matches!(e, ChatEvent::Error { .. })), "não termina com erro");
+    }
+
+    #[tokio::test]
+    async fn an_answered_question_is_not_asked_again_when_the_session_cannot_continue() {
+        let world = World::with_accounts(vec![sample("pessoal", 1), sample("trabalho", 2)]);
+        let engine = ScriptedEngine::new(|_, call| match call {
+            1 => {
+                let events = vec![TurnEvent::Session("s1".into()), TurnEvent::Delta("Agente lançado.".into()), TurnEvent::AwaitingBackground];
+                (events, TurnEnd::Limited { resets_at: Some(5000) })
+            }
+            2 => (vec![], TurnEnd::Failed("No conversation found with session ID s1".into())),
+            _ => panic!("a pergunta já respondida não é refeita numa sessão nova"),
+        });
+        use_case(&world, engine).execute("c1", "olá", &[], vec![], TurnControl::new().0).await.unwrap();
+        let roles: Vec<String> = world.store.messages("c1").unwrap().into_iter().map(|m| m.role).collect();
+        assert_eq!(roles.last().map(String::as_str), Some("notice"));
+        assert!(world.events.chat_events().contains(&ChatEvent::Done { text: String::new() }));
     }
 
     #[tokio::test]

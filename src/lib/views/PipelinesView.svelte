@@ -65,6 +65,8 @@
   let imagesKey = $state<string | null>(null);
   const loadingImages = $derived(!!task && imagesKey === task.key);
   let imagesError = $state<string | null>(null);
+  /** Busca de imagens em andamento: uma task escolhida de novo (ou um rascunho) invalida a anterior. */
+  let imagesRun = 0;
   /** As imagens que vieram da task saem ao trocar ou tirar a task; as coladas ficam. */
   function dropTaskImages() {
     images = images.filter((i) => !i.fromJira);
@@ -74,18 +76,19 @@
   async function loadTaskImages(picked: PickedTask) {
     dropTaskImages();
     const key = picked.key;
+    const run = ++imagesRun;
     imagesKey = key;
     try {
       const found = await api.jiraTaskImages(key, picked.site);
-      if (task?.key !== key) return;
+      if (run !== imagesRun || task?.key !== key) return;
       const room = MAX_PIPELINE_IMAGES - images.length;
       const added = found.slice(0, Math.max(room, 0)).map((i) => ({ ...i, preview: `data:${i.media_type};base64,${i.data}`, fromJira: true }));
       images = [...images, ...added];
       if (found.length > added.length) imagesError = `A task tem ${found.length} imagens; couberam ${added.length} (máximo de ${MAX_PIPELINE_IMAGES}).`;
     } catch (e) {
-      if (task?.key === key) imagesError = `Não deu para trazer as imagens da task: ${errorMessage(e)}`;
+      if (run === imagesRun && task?.key === key) imagesError = `Não deu para trazer as imagens da task: ${errorMessage(e)}`;
     } finally {
-      if (imagesKey === key) imagesKey = null;
+      if (run === imagesRun) imagesKey = null;
     }
   }
 
@@ -144,8 +147,13 @@
 
   /** Imagens coladas no campo viram anexos do pedido, com miniatura. */
   async function onPaste(event: ClipboardEvent) {
+    const before = images.length;
     const added = await addPastedImages(event, images);
-    if (added) ({ images, error } = added);
+    // As imagens da task podem ter chegado ou saído durante a leitura: só as coladas entram no que há agora.
+    if (added) {
+      images = [...images, ...added.images.slice(before)];
+      error = added.error;
+    }
   }
 
   const withFolder = $derived(projects.list.filter((p) => p.folder));
@@ -187,6 +195,8 @@
     design = draft.design;
     createJira = draft.createJira;
     images = draft.images.map((i) => ({ ...i, preview: `data:${i.media_type};base64,${i.data}` }));
+    imagesRun++;
+    imagesKey = imagesError = null;
     pipelines.draft = null;
   });
 
@@ -209,6 +219,7 @@
       });
       title = request = autoTitle = autoRequest = "";
       images = [];
+      imagesError = null;
       design = false;
       createJira = true;
       task = null;

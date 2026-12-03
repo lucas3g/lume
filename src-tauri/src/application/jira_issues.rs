@@ -10,7 +10,7 @@ use super::{
 use crate::domain::{
     account::{pick_next, Provider},
     chat::{Attachment, AttachmentKind, TurnEnd, TurnRequest},
-    extension::{cli_server_key, server_deny_rule},
+    extension::{cli_server_key, icon_media_type, server_deny_rule},
     jira::{
         boards_system_prompt, brief_system_prompt, images_system_prompt, issues_jql, issues_system_prompt, parse_boards, parse_brief,
         parse_issue_list, parse_task_images, JiraBoards, JiraIssueList, JiraTaskBrief,
@@ -172,14 +172,30 @@ impl JiraIssues {
             Err(reason) => return Err(unreadable(&reason)),
         };
         let downloader = self.downloader.clone();
+        // Os downloads correm juntos: um link lento não segura os outros (nem o botão de iniciar).
         let images = tokio::task::spawn_blocking(move || {
             use base64::Engine;
-            links
+            let downloaded: Vec<_> = std::thread::scope(|scope| {
+                let jobs: Vec<_> = links
+                    .into_iter()
+                    .map(|link| {
+                        let downloader = &downloader;
+                        scope.spawn(move || (downloader.download(&link.url, MAX_IMAGE_BYTES), link))
+                    })
+                    .collect();
+                jobs.into_iter().filter_map(|job| job.join().ok()).collect()
+            });
+            downloaded
                 .into_iter()
-                .filter_map(|link| {
-                    let bytes = downloader.download(&link.url, MAX_IMAGE_BYTES).ok().filter(|b| !b.is_empty())?;
+                .filter_map(|(bytes, link)| {
+                    let bytes = bytes.ok().filter(|b| !b.is_empty())?;
+                    // O tipo vem do conteúdo: uma página de erro ou um tipo trocado não vai como imagem ao modelo.
+                    let media_type = if bytes.starts_with(b"GIF8") { "image/gif" } else { icon_media_type(&bytes) };
+                    if !["image/png", "image/jpeg", "image/gif", "image/webp"].contains(&media_type) {
+                        return None;
+                    }
                     let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                    Some(Attachment { name: link.name, kind: AttachmentKind::Image, media_type: link.media_type, data })
+                    Some(Attachment { name: link.name, kind: AttachmentKind::Image, media_type: media_type.into(), data })
                 })
                 .collect()
         })
@@ -363,7 +379,7 @@ mod tests {
     struct FakeDownloader;
     impl Downloader for FakeDownloader {
         fn download(&self, url: &str, _: usize) -> AppResult<Vec<u8>> {
-            if url.ends_with("/quebrada") { Err(AppError("404".into())) } else { Ok(b"PNG".to_vec()) }
+            if url.ends_with("/quebrada") { Err(AppError("404".into())) } else { Ok(b"\x89PNG".to_vec()) }
         }
     }
 
@@ -381,7 +397,7 @@ mod tests {
         });
         let images = service(engine).images("loja-7", None).await.unwrap();
         assert_eq!(images.len(), 1, "a que falhou fica de fora");
-        assert_eq!((images[0].name.as_str(), images[0].media_type.as_str(), images[0].data.as_str()), ("tela.png", "image/png", "UE5H"));
+        assert_eq!((images[0].name.as_str(), images[0].media_type.as_str(), images[0].data.as_str()), ("tela.png", "image/png", "iVBORw=="));
     }
 
     #[tokio::test]
