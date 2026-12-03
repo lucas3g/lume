@@ -16,6 +16,9 @@ const DENIED_MESSAGE: &str = "O usuário não autorizou esta ação.";
 /// de mensagens: se o aviso de fim de um agente se perder, o processo não fica preso esperando
 /// o usuário. Fechar a entrada não interrompe agentes que ainda trabalham.
 const BACKGROUND_IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+/// Com um pedido de autorização esperando por você, o prazo é maior, mas não infinito:
+/// o pedido pode ter se perdido (ex.: a tela recarregou) e o vigia do turno está pausado.
+const PERMISSION_IDLE: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 /// Variável (não documentada) que liga a ferramenta de artifacts no CLI sem tela.
 const ARTIFACT_ENV: &str = "CLAUDE_CODE_ARTIFACT";
@@ -252,8 +255,8 @@ impl ChatEngine for ClaudeCliEngine {
                     return TurnEnd::Cancelled;
                 }
                 // Reinicia a cada volta do laço: conta o tempo desde a última atividade.
-                // Um pedido de autorização esperando por você não conta como silêncio: fechar a entrada o cancelaria.
-                _ = tokio::time::sleep(BACKGROUND_IDLE), if awaiting && stdin.is_some() && unread.is_empty() && pending.is_empty() => {
+                // Um pedido de autorização esperando por você espera mais: fechar a entrada o cancelaria.
+                _ = tokio::time::sleep(if pending.is_empty() { BACKGROUND_IDLE } else { PERMISSION_IDLE }), if awaiting && stdin.is_some() && unread.is_empty() => {
                     stdin = None;
                 }
                 Some(decision) = control.decisions.recv() => {
@@ -577,10 +580,11 @@ mod tests {
                 }
             })
             .await;
+        let created = dir.join("feito.txt").exists();
+        let _ = std::fs::remove_dir_all(&dir);
         assert!(matches!(end, TurnEnd::Done { .. }), "{end:?}");
         assert!(asked.iter().any(|i| i.contains("touch")), "o pedido chegou depois do comando: {asked:?}");
-        assert!(dir.join("feito.txt").exists(), "a autorização foi entregue e o comando rodou");
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(created, "a autorização foi entregue e o comando rodou");
     }
 
     #[tokio::test]
