@@ -1,6 +1,6 @@
 [package]
 name = "lume"
-version = "1.0.24"
+version = "1.0.25"
 description = "Cliente desktop do Claude com várias contas"
 authors = ["you"]
 edition = "2024"
