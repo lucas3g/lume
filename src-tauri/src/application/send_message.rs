@@ -32,6 +32,9 @@ pub(crate) const DEFAULT_LIMIT_SECONDS: i64 = 3600;
 /// Configurações com o resumo das instruções e dos arquivos de conhecimento que a sessão já conhece.
 /// Pedido à conta que assume um trabalho começado por outra, na mesma sessão.
 const CONTINUE_PROMPT: &str = "A conta anterior atingiu o limite no meio do trabalho. Continue exatamente de onde parou, sem refazer o que já foi feito; confira o estado atual dos arquivos antes de seguir.";
+/// Pedido à conta que assume quando a anterior parou com a resposta já entregue, mas os agentes
+/// em segundo plano ainda trabalhando.
+const CONTINUE_BACKGROUND_PROMPT: &str = "A conta anterior atingiu o limite antes de os agentes em segundo plano terminarem. Retome o trabalho que eles faziam de onde parou, sem refazer o que já foi feito; confira o estado atual dos arquivos antes de seguir.";
 const RULES_PREFIX: &str = "rules_sent:";
 const KNOWLEDGE_PREFIX: &str = "knowledge_sent:";
 
@@ -208,6 +211,8 @@ impl SendMessage {
         // A conta da vez não achou a sessão (ex.: um perfil que guarda as próprias sessões): o turno
         // recomeça numa sessão nova, com o diálogo já gravado como contexto.
         let mut session_lost = false;
+        // A conta anterior parou com a resposta entregue: a seguinte retoma os agentes em segundo plano.
+        let mut background_left = false;
         // Instruções e conhecimento que a sessão já recebeu: cada parte só é reenviada quando muda.
         let standing = [(RULES_PREFIX, setup.rules.as_deref()), (KNOWLEDGE_PREFIX, setup.knowledge_key.as_deref())]
             .map(|(prefix, text)| {
@@ -278,6 +283,7 @@ impl SendMessage {
             let carry_on = continuing && resume.is_some();
             let prompt = match &resume {
                 Some(_) if carry_on && stall_note.is_some() => resume_prompt(stall_note.as_deref().unwrap_or_default()),
+                Some(_) if carry_on && background_left => CONTINUE_BACKGROUND_PROMPT.to_owned(),
                 Some(_) if carry_on => CONTINUE_PROMPT.to_owned(),
                 Some(_) if rules_changed || knowledge_changed => updated_instructions(
                     rules_changed.then(|| setup.rules.as_deref().unwrap_or_default()),
@@ -394,26 +400,12 @@ impl SendMessage {
                 continue;
             }
 
-            // Com a resposta já entregue, um limite ou login vencido no fim (enquanto os agentes
-            // em segundo plano terminavam) não refaz a pergunta em outra conta: ela já foi respondida.
-            if journal.answered && matches!(end, TurnEnd::Limited { .. } | TurnEnd::AuthError(_)) {
+            // Com a resposta já entregue, um limite ou login vencido no fim (enquanto os agentes em segundo
+            // plano trabalhavam) passa para a conta seguinte, que retoma os agentes na mesma sessão.
+            background_left = journal.answered && matches!(end, TurnEnd::Limited { .. } | TurnEnd::AuthError(_));
+            if background_left {
                 remember_standing();
-                let notice = match end {
-                    TurnEnd::Limited { resets_at } => {
-                        self.accounts.set_limited(&account.id, Some(resets_at.unwrap_or(now + DEFAULT_LIMIT_SECONDS)))?;
-                        format!("A conta {} atingiu o limite antes de os agentes em segundo plano terminarem.", account.name)
-                    }
-                    _ => {
-                        self.accounts.set_auth(&account.id, false)?;
-                        format!("A conta {} precisa de novo login; os agentes em segundo plano não terminaram.", account.name)
-                    }
-                };
-                self.events.accounts_changed();
                 self.record_segment(conversation_id, &account.id, &mut journal);
-                self.conversations.add_message(conversation_id, ROLE_NOTICE, &notice, None, None)?;
-                self.emit(conversation_id, ChatEvent::Notice { text: notice });
-                self.emit(conversation_id, ChatEvent::Done { text: String::new() });
-                return Ok(());
             }
             match end {
                 TurnEnd::Done { session_id, text } => {
@@ -927,29 +919,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn answer_with_background_agents_is_kept_even_if_the_account_runs_out() {
+    async fn background_agents_cut_by_the_limit_continue_on_the_next_account() {
         let world = World::with_accounts(vec![sample("pessoal", 1), sample("trabalho", 2)]);
-        let engine = ScriptedEngine::new(|_, call| {
-            assert_eq!(call, 1, "a pergunta já respondida não vai para outra conta");
-            let events = vec![
-                TurnEvent::Session("s1".into()),
-                TurnEvent::Delta("Agente lançado.".into()),
-                TurnEvent::AwaitingBackground,
-            ];
-            (events, TurnEnd::Limited { resets_at: Some(5000) })
+        let engine = ScriptedEngine::new(|req, call| match call {
+            1 => {
+                let events = vec![
+                    TurnEvent::Session("s1".into()),
+                    TurnEvent::Delta("Agente lançado.".into()),
+                    TurnEvent::AwaitingBackground,
+                ];
+                (events, TurnEnd::Limited { resets_at: Some(5000) })
+            }
+            _ => {
+                assert_eq!(req.resume.as_deref(), Some("s1"), "a conta seguinte continua a mesma sessão");
+                assert_eq!(req.prompt, CONTINUE_BACKGROUND_PROMPT, "retoma os agentes sem refazer a pergunta");
+                (vec![TurnEvent::Delta("Agentes concluídos.".into())], TurnEnd::Done { session_id: Some("s1".into()), text: "Agentes concluídos.".into() })
+            }
         });
-        let uc = use_case(&world, engine);
-        uc.execute("c1", "olá", &[], vec![], TurnControl::new().0).await.unwrap();
+        use_case(&world, engine).execute("c1", "olá", &[], vec![], TurnControl::new().0).await.unwrap();
 
         let messages = world.store.messages("c1").unwrap();
-        let roles: Vec<&str> = messages.iter().map(|m| m.role.as_str()).collect();
-        assert_eq!(roles, ["user", "assistant", "notice"]);
-        assert_eq!(messages[1].content, "Agente lançado.");
-        assert_eq!(world.conversation("c1").cli_session_id.as_deref(), Some("s1"), "a sessão foi guardada na espera");
+        let shown: Vec<(&str, &str)> = messages.iter().map(|m| (m.role.as_str(), m.content.as_str())).collect();
+        assert_eq!(shown[..2], [("user", "olá"), ("assistant", "Agente lançado.")], "a resposta já entregue fica");
+        assert_eq!(shown[2].0, "notice");
+        assert_eq!(shown[3], ("assistant", "Agentes concluídos."));
+        assert_eq!(messages[3].account_id.as_deref(), Some("trabalho"));
         assert_eq!(world.store.all().unwrap()[0].limited_until, Some(5000));
-        let events = world.events.chat_events();
-        assert!(events.contains(&ChatEvent::Waiting { text: "Agente lançado.".into() }));
-        assert!(events.contains(&ChatEvent::Done { text: String::new() }));
+        assert!(world.events.chat_events().contains(&ChatEvent::Waiting { text: "Agente lançado.".into() }));
     }
 
     #[tokio::test]
