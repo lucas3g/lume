@@ -45,6 +45,24 @@ fn missing_artifacts(request: &TurnRequest, event: &TurnEvent) -> bool {
         if request.artifacts && !tools.is_empty() && !tools.iter().any(|t| t == ARTIFACT_TOOL))
 }
 
+/// Instruções extras do turno num arquivo temporário, apagado quando o turno acaba. Como argumento,
+/// um diálogo longo estoura o limite da linha de comando do Windows (os error 206).
+struct SystemFile(PathBuf);
+
+impl SystemFile {
+    fn write(text: &str) -> std::io::Result<SystemFile> {
+        let path = std::env::temp_dir().join(format!("lume-system-{}.txt", uuid::Uuid::new_v4()));
+        std::fs::write(&path, text)?;
+        Ok(SystemFile(path))
+    }
+}
+
+impl Drop for SystemFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 pub struct ClaudeCliEngine {
     cli: PathBuf,
 }
@@ -54,7 +72,8 @@ impl ClaudeCliEngine {
         ClaudeCliEngine { cli }
     }
 
-    fn command(&self, request: &TurnRequest) -> Command {
+    /// `system_file`: as instruções extras do turno (`extra_system`), já gravadas em arquivo.
+    fn command(&self, request: &TurnRequest, system_file: Option<&std::path::Path>) -> Command {
         let mut cmd = command(&self.cli, request.config_dir.as_deref());
         // Sem isto o CLI conecta os conectores em segundo plano e a mensagem chega ao modelo
         // antes deles: o assistente responde que não tem o Jira, o Gmail etc.
@@ -116,8 +135,8 @@ impl ClaudeCliEngine {
         if let Some(session) = &request.resume {
             cmd.args(["--resume", session]);
         }
-        if let Some(system) = &request.extra_system {
-            cmd.args(["--append-system-prompt", system]);
+        if let Some(file) = system_file {
+            cmd.arg("--append-system-prompt-file").arg(file);
         }
         for dir in &request.read_dirs {
             cmd.args(["--add-dir", dir]);
@@ -213,7 +232,11 @@ impl ChatEngine for ClaudeCliEngine {
         control: &mut TurnControl,
         on_event: TurnListener<'_>,
     ) -> TurnEnd {
-        let mut child = match self.command(request).spawn() {
+        let system_file = match request.extra_system.as_deref().map(SystemFile::write).transpose() {
+            Ok(file) => file,
+            Err(e) => return TurnEnd::Failed(format!("Não foi possível preparar as instruções do Claude Code: {e}")),
+        };
+        let mut child = match self.command(request, system_file.as_ref().map(|f| f.0.as_path())).spawn() {
             Ok(child) => child,
             Err(e) => return TurnEnd::Failed(format!("Não foi possível iniciar o Claude Code: {e}")),
         };
@@ -424,9 +447,23 @@ mod tests {
     }
 
     #[test]
+    fn extra_instructions_go_in_a_file_that_is_gone_after_the_turn() {
+        let dialogue = "Usuário: oi\n\n".repeat(5_000);
+        let file = SystemFile::write(&dialogue).unwrap();
+        let path = file.0.clone();
+        let req = request("oi", None);
+        let args: Vec<String> = ClaudeCliEngine::new("claude".into()).command(&req, Some(&path)).as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(args.windows(2).any(|w| w[0] == "--append-system-prompt-file" && w[1] == path.to_string_lossy()));
+        assert!(args.iter().all(|a| a.len() < 1_000), "o diálogo não vai na linha de comando");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), dialogue);
+        drop(file);
+        assert!(!path.exists(), "o arquivo some com o turno");
+    }
+
+    #[test]
     fn account_connectors_are_left_out_only_when_the_turn_says_so() {
         let off = |req: &TurnRequest| {
-            let cmd = ClaudeCliEngine::new("claude".into()).command(req);
+            let cmd = ClaudeCliEngine::new("claude".into()).command(req, None);
             cmd.as_std().get_envs().any(|(k, v)| k == NO_ACCOUNT_CONNECTORS_ENV && v.is_some_and(|v| v == "false"))
         };
         let mut req = request("oi", None);
@@ -438,7 +475,7 @@ mod tests {
     #[test]
     fn artifacts_are_turned_on_only_when_the_turn_allows_them() {
         let env = |req: &TurnRequest| {
-            let cmd = ClaudeCliEngine::new("claude".into()).command(req);
+            let cmd = ClaudeCliEngine::new("claude".into()).command(req, None);
             cmd.as_std().get_envs().any(|(k, v)| k == ARTIFACT_ENV && v.is_some_and(|v| v == "1"))
         };
         let mut req = request("oi", None);
@@ -448,7 +485,7 @@ mod tests {
         assert!(env(&req), "a etapa do Designer liga a variável");
         let offered = TurnRequest { artifacts: false, design: true, ..req.clone() };
         assert!(env(&offered), "a conversa comum oferece o Claude Design");
-        let args = |req: &TurnRequest| ClaudeCliEngine::new("claude".into()).command(req).as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let args = |req: &TurnRequest| ClaudeCliEngine::new("claude".into()).command(req, None).as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
         assert!(args(&offered).windows(2).any(|w| w[0] == "--settings" && w[1] == r#"{"permissions":{"ask":["Artifact"]}}"#), "fora da esteira, o Artifact sempre pergunta");
         assert!(!args(&req).iter().any(|a| a == "--settings"), "a etapa do Designer publica sem perguntar");
 
