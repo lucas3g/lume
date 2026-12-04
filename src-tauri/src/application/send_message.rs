@@ -35,6 +35,13 @@ const CONTINUE_PROMPT: &str = "A conta anterior atingiu o limite no meio do trab
 /// Pedido à conta que assume quando a anterior parou com a resposta já entregue, mas os agentes
 /// em segundo plano ainda trabalhando.
 const CONTINUE_BACKGROUND_PROMPT: &str = "A conta anterior atingiu o limite antes de os agentes em segundo plano terminarem. Retome o trabalho que eles faziam de onde parou, sem refazer o que já foi feito; confira o estado atual dos arquivos antes de seguir.";
+/// Depois desse tempo parada, a sessão já saiu do cache do modelo: retomá-la reprocessa o contexto inteiro.
+const STALE_SESSION_SECONDS: i64 = 3600;
+/// Sessão parada que ocupa ao menos esta parte do contexto não é retomada: uma sessão nova com o
+/// diálogo gravado custa uma fração disso.
+const STALE_SESSION_CONTEXT_PERCENT: i64 = 30;
+/// Aviso gravado quando a conversa parada recomeça numa sessão nova.
+const STALE_SESSION_NOTICE: &str = "A conversa estava parada há mais de uma hora com o contexto grande: para não reprocessar tudo, o Lume abriu uma sessão nova com o diálogo até aqui. O agente pode precisar reler arquivos.";
 const RULES_PREFIX: &str = "rules_sent:";
 const KNOWLEDGE_PREFIX: &str = "knowledge_sent:";
 
@@ -211,6 +218,18 @@ impl SendMessage {
         // A conta da vez não achou a sessão (ex.: um perfil que guarda as próprias sessões): o turno
         // recomeça numa sessão nova, com o diálogo já gravado como contexto.
         let mut session_lost = false;
+        // Sessão grande parada além do cache: começa outra com o diálogo, como se tivesse se perdido.
+        let last_activity = messages.iter().take_while(|m| Some(m.id) != asked_id).last().map(|m| m.created_at);
+        if !continuing
+            && session.is_some()
+            && conversation.context_percent.unwrap_or(0) >= STALE_SESSION_CONTEXT_PERCENT
+            && last_activity.is_some_and(|at| self.clock.now() - at >= STALE_SESSION_SECONDS)
+        {
+            session = None;
+            session_lost = true;
+            self.conversations.add_message(conversation_id, ROLE_NOTICE, STALE_SESSION_NOTICE, None, None)?;
+            self.emit(conversation_id, ChatEvent::Notice { text: STALE_SESSION_NOTICE.into() });
+        }
         // A conta anterior parou com a resposta entregue: a seguinte retoma os agentes em segundo plano.
         let mut background_left = false;
         // Instruções e conhecimento que a sessão já recebeu: cada parte só é reenviada quando muda.
@@ -1022,6 +1041,34 @@ mod tests {
         uc.execute("c1", "guarde 417", &[], vec![], TurnControl::new().0).await.unwrap();
         uc.execute("c1", "qual era?", &[], vec![], TurnControl::new().0).await.unwrap();
         assert_eq!(world.conversation("c1").cli_session_id.as_deref(), Some("s2"), "a próxima mensagem retoma a sessão nova");
+    }
+
+    #[tokio::test]
+    async fn a_large_session_idle_past_the_cache_restarts_with_the_dialogue() {
+        let world = World::with_accounts(vec![sample("a", 1)]);
+        let engine = ScriptedEngine::new(move |req, call| match call {
+            1 => (vec![], TurnEnd::Done { session_id: Some("s1".into()), text: "o número é 417".into() }),
+            2 => {
+                assert_eq!(req.resume.as_deref(), Some("s1"), "pouco tempo depois, a sessão é retomada");
+                (vec![], TurnEnd::Done { session_id: Some("s1".into()), text: "417".into() })
+            }
+            _ => {
+                assert_eq!(req.resume, None, "a sessão parada não é retomada");
+                let dialogue = req.extra_system.as_deref().unwrap();
+                assert!(dialogue.contains("417") && !dialogue.contains("e agora?"), "o diálogo anterior vai como contexto, sem a pergunta nova");
+                assert_eq!(req.prompt, "e agora?");
+                (vec![], TurnEnd::Done { session_id: Some("s2".into()), text: "417".into() })
+            }
+        });
+        // As mensagens ficam gravadas no instante 1000, o mesmo relógio do caso de uso.
+        let mut uc = use_case(&world, engine);
+        uc.execute("c1", "guarde 417", &[], vec![], TurnControl::new().0).await.unwrap();
+        world.store.set_context_percent("c1", STALE_SESSION_CONTEXT_PERCENT).unwrap();
+        uc.execute("c1", "qual era?", &[], vec![], TurnControl::new().0).await.unwrap();
+        uc.clock = Arc::new(FixedClock(1000 + STALE_SESSION_SECONDS));
+        uc.execute("c1", "e agora?", &[], vec![], TurnControl::new().0).await.unwrap();
+        assert_eq!(world.conversation("c1").cli_session_id.as_deref(), Some("s2"), "a próxima mensagem retoma a sessão nova");
+        assert!(world.events.chat_events().contains(&ChatEvent::Notice { text: STALE_SESSION_NOTICE.into() }));
     }
 
     #[test]

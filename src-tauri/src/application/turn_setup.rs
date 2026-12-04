@@ -11,7 +11,7 @@ use super::{
     AppResult,
 };
 use crate::domain::{
-    chat::{transcript_prompt, Conversation, ARTIFACTS_PREFIX, ARTIFACT_TOOL, NO_ACCOUNT_CONNECTORS_PREFIX, PIPELINE_STAGE_PREFIX},
+    chat::{transcript_prompt, Conversation, ARTIFACTS_PREFIX, ARTIFACT_TOOL, NO_ACCOUNT_CONNECTORS_PREFIX, PIPELINE_STAGE_PREFIX, ROLE_USER},
     pipeline::Role,
     extension::{denied_server_rules, denied_skills, mcp_setup, SCOPE_ALL, SERVER_OFF_PREFIX},
     mcp::{turn_servers, McpServer},
@@ -139,7 +139,10 @@ impl PrepareTurn {
     /// consegue retomar a sessão: uma conta de outro serviço assume a conversa por ele.
     pub fn dialogue(&self, conversation: &Conversation) -> AppResult<Option<String>> {
         let mut messages = self.conversations.messages(&conversation.id)?;
-        messages.pop();
+        // Corta na última pergunta: avisos gravados depois dela também ficam de fora.
+        if let Some(asked) = messages.iter().rposition(|m| m.role == ROLE_USER) {
+            messages.truncate(asked);
+        }
         Ok(transcript_prompt(&messages))
     }
 
