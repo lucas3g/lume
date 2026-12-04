@@ -378,6 +378,12 @@ impl ConversationRepository for SqliteStore {
         Ok(())
     }
 
+    fn forget_session(&self, id: &str) -> AppResult<()> {
+        self.conn()
+            .execute("UPDATE conversations SET cli_session_id=NULL, context_percent=NULL WHERE id=?", params![id])?;
+        Ok(())
+    }
+
     fn add_usage(&self, id: &str, account_id: Option<&str>, usage: &TokenUsage) -> AppResult<()> {
         // A conexão fica presa até o fim: ler e gravar não se misturam com outra soma.
         let conn = self.conn();

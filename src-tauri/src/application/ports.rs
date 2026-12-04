@@ -46,6 +46,8 @@ pub trait ConversationRepository: Send + Sync {
     fn set_agent(&self, id: &str, agent_id: Option<&str>) -> AppResult<()>;
     fn set_project(&self, id: &str, project_id: Option<&str>) -> AppResult<()>;
     fn set_context_percent(&self, id: &str, percent: i64) -> AppResult<()>;
+    /// Esquece a sessão do provedor (e o contexto que ela ocupava): a próxima começa outra.
+    fn forget_session(&self, id: &str) -> AppResult<()>;
     /// Soma os tokens de um turno aos que a conversa já gastou.
     /// Soma o gasto ao total da conversa e o registra com a hora e a conta, para o painel de uso.
     fn add_usage(&self, id: &str, account_id: Option<&str>, usage: &TokenUsage) -> AppResult<()>;

@@ -219,14 +219,23 @@ impl SendMessage {
         // recomeça numa sessão nova, com o diálogo já gravado como contexto.
         let mut session_lost = false;
         // Sessão grande parada além do cache: começa outra com o diálogo, como se tivesse se perdido.
-        let last_activity = messages.iter().take_while(|m| Some(m.id) != asked_id).last().map(|m| m.created_at);
-        if !continuing
+        // A conversa esquece a sessão já: se o turno parar no limite, a retomada não decide de novo.
+        // As etapas da esteira ficam de fora: ela decide sozinha quando continuar a sessão de uma etapa.
+        let last_activity = messages
+            .iter()
+            .take_while(|m| Some(m.id) != asked_id)
+            .filter(|m| m.role != ROLE_NOTICE)
+            .last()
+            .map(|m| m.created_at);
+        if keep_image_data
+            && !continuing
             && session.is_some()
             && conversation.context_percent.unwrap_or(0) >= STALE_SESSION_CONTEXT_PERCENT
             && last_activity.is_some_and(|at| self.clock.now() - at >= STALE_SESSION_SECONDS)
         {
             session = None;
             session_lost = true;
+            self.conversations.forget_session(conversation_id)?;
             self.conversations.add_message(conversation_id, ROLE_NOTICE, STALE_SESSION_NOTICE, None, None)?;
             self.emit(conversation_id, ChatEvent::Notice { text: STALE_SESSION_NOTICE.into() });
         }
@@ -1069,6 +1078,49 @@ mod tests {
         uc.execute("c1", "e agora?", &[], vec![], TurnControl::new().0).await.unwrap();
         assert_eq!(world.conversation("c1").cli_session_id.as_deref(), Some("s2"), "a próxima mensagem retoma a sessão nova");
         assert!(world.events.chat_events().contains(&ChatEvent::Notice { text: STALE_SESSION_NOTICE.into() }));
+    }
+
+    #[tokio::test]
+    async fn an_idle_session_dropped_before_the_limit_is_not_dropped_again_on_resume() {
+        let world = World::with_accounts(vec![sample("a", 1)]);
+        let engine = ScriptedEngine::new(move |req, call| match call {
+            1 => (vec![], TurnEnd::Done { session_id: Some("s1".into()), text: "o número é 417".into() }),
+            2 => (vec![], TurnEnd::Limited { resets_at: Some(9000) }),
+            _ => {
+                assert_eq!(req.resume, None, "a sessão parada continua esquecida");
+                let dialogue = req.extra_system.as_deref().unwrap();
+                assert!(dialogue.contains("417") && !dialogue.contains("e agora?"), "o diálogo anterior vai como contexto");
+                (vec![], TurnEnd::Done { session_id: Some("s2".into()), text: "417".into() })
+            }
+        });
+        let mut uc = use_case(&world, engine);
+        uc.execute("c1", "guarde 417", &[], vec![], TurnControl::new().0).await.unwrap();
+        world.store.set_context_percent("c1", 80).unwrap();
+        uc.clock = Arc::new(FixedClock(1000 + STALE_SESSION_SECONDS));
+        uc.execute("c1", "e agora?", &[], vec![], TurnControl::new().0).await.unwrap();
+        let conversation = world.conversation("c1");
+        assert_eq!((conversation.cli_session_id, conversation.context_percent), (None, None), "a sessão grande já foi esquecida");
+        world.store.set_limited("a", None).unwrap();
+        uc.resume("c1", TurnControl::new().0).await.unwrap();
+        let notices = world.store.messages("c1").unwrap().into_iter().filter(|m| m.content == STALE_SESSION_NOTICE).count();
+        assert_eq!(notices, 1, "o aviso não se repete na retomada");
+        assert_eq!(world.conversation("c1").cli_session_id.as_deref(), Some("s2"));
+    }
+
+    #[tokio::test]
+    async fn pipeline_stages_keep_their_idle_session() {
+        let world = World::with_accounts(vec![sample("a", 1)]);
+        let engine = ScriptedEngine::new(move |req, call| {
+            if call == 2 {
+                assert_eq!(req.resume.as_deref(), Some("s1"), "a esteira decide sozinha quando continuar a sessão");
+            }
+            (vec![], TurnEnd::Done { session_id: Some("s1".into()), text: "ok".into() })
+        });
+        let mut uc = use_case(&world, engine);
+        uc.execute_stage("c1", "planeje", vec![], TurnControl::new().0).await.unwrap();
+        world.store.set_context_percent("c1", 40).unwrap();
+        uc.clock = Arc::new(FixedClock(1000 + STALE_SESSION_SECONDS));
+        uc.execute_stage("c1", "implemente", vec![], TurnControl::new().0).await.unwrap();
     }
 
     #[test]
