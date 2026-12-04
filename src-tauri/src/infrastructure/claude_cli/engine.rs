@@ -45,15 +45,48 @@ fn missing_artifacts(request: &TurnRequest, event: &TurnEvent) -> bool {
         if request.artifacts && !tools.is_empty() && !tools.iter().any(|t| t == ARTIFACT_TOOL))
 }
 
+/// Acima disso, as instruções extras não cabem com folga na linha de comando do Windows
+/// (32 767 unidades UTF-16 no total, contando os outros argumentos).
+const INLINE_SYSTEM_MAX: usize = 16_000;
+/// Arquivo de instruções mais velho que isso sobrou de um turno que não terminou (app fechado à força).
+const STALE_SYSTEM_FILE: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
+/// Só no Windows e com texto longo as instruções vão por arquivo: a opção de arquivo pode faltar
+/// num Claude Code antigo, e fora disso a linha de comando dá conta.
+fn needs_system_file(text: &str, windows: bool) -> bool {
+    windows && text.encode_utf16().count() > INLINE_SYSTEM_MAX
+}
+
 /// Instruções extras do turno num arquivo temporário, apagado quando o turno acaba. Como argumento,
 /// um diálogo longo estoura o limite da linha de comando do Windows (os error 206).
 struct SystemFile(PathBuf);
 
 impl SystemFile {
     fn write(text: &str) -> std::io::Result<SystemFile> {
-        let path = std::env::temp_dir().join(format!("lume-system-{}.txt", uuid::Uuid::new_v4()));
-        std::fs::write(&path, text)?;
+        // O processo do CLI roda em outra pasta: o caminho precisa ser absoluto.
+        let dir = std::path::absolute(std::env::temp_dir())?;
+        remove_stale_system_files(&dir);
+        let path = dir.join(format!("lume-system-{}.txt", uuid::Uuid::new_v4()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // O diálogo é privado: só o próprio usuário lê o arquivo.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        std::io::Write::write_all(&mut options.open(&path)?, text.as_bytes())?;
         Ok(SystemFile(path))
+    }
+}
+
+/// Apaga arquivos de instruções que sobraram de turnos interrompidos à força.
+fn remove_stale_system_files(dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let ours = name.to_string_lossy().starts_with("lume-system-");
+        let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > STALE_SYSTEM_FILE);
+        if ours && old {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -72,7 +105,7 @@ impl ClaudeCliEngine {
         ClaudeCliEngine { cli }
     }
 
-    /// `system_file`: as instruções extras do turno (`extra_system`), já gravadas em arquivo.
+    /// `system_file`: as instruções extras do turno (`extra_system`), quando foram gravadas em arquivo.
     fn command(&self, request: &TurnRequest, system_file: Option<&std::path::Path>) -> Command {
         let mut cmd = command(&self.cli, request.config_dir.as_deref());
         // Sem isto o CLI conecta os conectores em segundo plano e a mensagem chega ao modelo
@@ -137,6 +170,8 @@ impl ClaudeCliEngine {
         }
         if let Some(file) = system_file {
             cmd.arg("--append-system-prompt-file").arg(file);
+        } else if let Some(system) = &request.extra_system {
+            cmd.args(["--append-system-prompt", system]);
         }
         for dir in &request.read_dirs {
             cmd.args(["--add-dir", dir]);
@@ -232,7 +267,8 @@ impl ChatEngine for ClaudeCliEngine {
         control: &mut TurnControl,
         on_event: TurnListener<'_>,
     ) -> TurnEnd {
-        let system_file = match request.extra_system.as_deref().map(SystemFile::write).transpose() {
+        let long_system = request.extra_system.as_deref().filter(|s| needs_system_file(s, cfg!(windows)));
+        let system_file = match long_system.map(SystemFile::write).transpose() {
             Ok(file) => file,
             Err(e) => return TurnEnd::Failed(format!("Não foi possível preparar as instruções do Claude Code: {e}")),
         };
@@ -458,6 +494,13 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), dialogue);
         drop(file);
         assert!(!path.exists(), "o arquivo some com o turno");
+
+        assert!(needs_system_file(&dialogue, true));
+        assert!(!needs_system_file(&dialogue, false), "fora do Windows, a linha de comando dá conta");
+        assert!(!needs_system_file("Seja breve.", true), "texto curto segue na linha de comando, como num CLI antigo");
+        let inline = TurnRequest { extra_system: Some("Seja breve.".into()), ..req };
+        let args: Vec<String> = ClaudeCliEngine::new("claude".into()).command(&inline, None).as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(args.windows(2).any(|w| w[0] == "--append-system-prompt" && w[1] == "Seja breve."));
     }
 
     #[test]
