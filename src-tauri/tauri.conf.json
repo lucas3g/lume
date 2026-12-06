@@ -41,7 +41,10 @@
     ],
     "shortDescription": "Cliente desktop do Claude com várias contas",
     "category": "Productivity",
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": true,
+    "macOS": {
+      "signingIdentity": "Apple Development: Lucas Emanuel Silva (F3GFGW7DVG)"
+    }
   },
   "mainBinaryName": "Lume",
   "plugins": {
