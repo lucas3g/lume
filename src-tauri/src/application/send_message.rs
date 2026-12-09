@@ -346,6 +346,7 @@ impl SendMessage {
                 design: setup.design,
                 account_connectors: setup.account_connectors,
                 background_tasks: setup.background_tasks,
+                chat: !conversation.is_agent(),
                 denied_skills: setup.denied_skills.clone(),
                 denied_tools: setup.denied_tools.clone(),
                 mcp_config: setup.mcp_config.clone(),

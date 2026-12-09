@@ -245,6 +245,7 @@ impl JiraIssues {
                 design: false,
                 account_connectors: true,
                 background_tasks: false,
+                chat: false,
             };
             let (mut control, _handle) = TurnControl::new();
             let cancel = control.cancel.clone();

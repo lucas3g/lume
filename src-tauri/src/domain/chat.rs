@@ -22,7 +22,7 @@ pub const ROLE_NOTICE: &str = "notice";
 /// Uso de ferramenta registrado na conversa (conteúdo em JSON, ver `tool_message`).
 pub const ROLE_TOOL: &str = "tool";
 
-/// Conversa comum: só ferramentas de consulta, sem acesso a arquivos.
+/// Conversa comum: consulta liberada; ler fora da pasta de trabalho, rodar comandos e editar pedem autorização.
 pub const KIND_CHAT: &str = "chat";
 /// Sessão de agente: trabalha em uma pasta e pede aprovação para agir.
 pub const KIND_AGENT: &str = "agent";
@@ -325,6 +325,8 @@ pub struct TurnRequest {
     /// Deixa o CLI rodar agentes e comandos em segundo plano. Desligado (etapas da esteira), o turno
     /// termina com a resposta final: ninguém fica esperando agente depois dela.
     pub background_tasks: bool,
+    /// Conversa comum (não sessão de agente): o Codex, que não pede autorização, a roda só lendo.
+    pub chat: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

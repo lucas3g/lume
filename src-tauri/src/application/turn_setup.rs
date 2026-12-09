@@ -11,7 +11,7 @@ use super::{
     AppResult,
 };
 use crate::domain::{
-    chat::{transcript_prompt, Conversation, ARTIFACTS_PREFIX, ARTIFACT_TOOL, NO_ACCOUNT_CONNECTORS_PREFIX, PIPELINE_STAGE_PREFIX, ROLE_NOTICE, ROLE_USER},
+    chat::{transcript_prompt, Conversation, ARTIFACTS_PREFIX, NO_ACCOUNT_CONNECTORS_PREFIX, PIPELINE_STAGE_PREFIX, ROLE_NOTICE, ROLE_USER},
     pipeline::Role,
     extension::{denied_server_rules, denied_skills, mcp_setup, SCOPE_ALL, SERVER_OFF_PREFIX},
     mcp::{turn_servers, McpServer},
@@ -21,15 +21,14 @@ use crate::domain::{
 use std::sync::Arc;
 
 const CONTEXT_SNIPPETS: usize = 3;
-/// Conversa comum: consulta à web, skills e o Claude Design, sem acesso a arquivos.
-const CHAT_TOOLS: [&str; 4] = ["WebSearch", "WebFetch", "Skill", ARTIFACT_TOOL];
 /// O que a conversa comum usa sem pedir. O Artifact fica de fora: ele também apaga e republica
 /// artifacts da conta, então cada uso passa pela sua aprovação.
 const CHAT_ALLOWED: [&str; 3] = ["WebSearch", "WebFetch", "Skill"];
-/// Leitura que a conversa comum ganha quando o projeto tem arquivos de conhecimento em disco.
-/// Sem pedir autorização, ela alcança só a pasta deles e a pasta de trabalho das conversas
-/// comuns (que fica vazia); fora disso a leitura pede autorização ao usuário.
-const KNOWLEDGE_TOOLS: [&str; 2] = ["Read", "Grep"];
+/// Conversa comum: consulta à web, skills, o Claude Design, arquivos e comandos. Ler fora da pasta
+/// de trabalho, rodar comandos e editar pedem autorização ao usuário. Lista fechada em vez de
+/// "default": o conjunto padrão traz dezenas de ferramentas que a conversa não usa, e as definições
+/// delas entram em toda chamada ao modelo (uns 13 mil tokens). O `ToolSearch` carrega as dos conectores.
+const CHAT_TOOLS: &str = "WebSearch,WebFetch,Skill,Artifact,Read,Grep,Glob,Bash,Edit,Write,ToolSearch";
 /// Sessão de agente: o conjunto padrão de ferramentas do provedor.
 const AGENT_TOOLS: &str = "default";
 
@@ -186,11 +185,7 @@ impl PrepareTurn {
             let tools = stage.map(|role| role.tools(agent.is_some())).unwrap_or_else(|| AGENT_TOOLS.into());
             (tools, conversation.allowed_tools.clone())
         } else {
-            let mut tools: Vec<&str> = CHAT_TOOLS.to_vec();
-            if !read_dirs.is_empty() {
-                tools.extend(KNOWLEDGE_TOOLS);
-            }
-            (tools.join(","), CHAT_ALLOWED.iter().map(|t| (*t).to_owned()).collect())
+            (CHAT_TOOLS.into(), CHAT_ALLOWED.iter().map(|t| (*t).to_owned()).collect())
         };
         let allowed_tools = own_tools.into_iter().chain(connector_tools).collect();
 
@@ -282,7 +277,7 @@ mod tests {
         let conversation = world.conversation("c1");
         let setup = prepare(&world).prepare(&conversation, "olá").unwrap();
         assert_eq!(setup.model, "opus");
-        assert_eq!((setup.tools.as_str(), setup.interactive), ("WebSearch,WebFetch,Skill,Artifact", true));
+        assert_eq!((setup.tools.as_str(), setup.interactive), (CHAT_TOOLS, true), "a conversa comum também lê arquivos e roda comandos, pedindo autorização");
         assert!(setup.denied_tools.is_empty());
         assert_eq!(setup.allowed_tools, ["WebSearch", "WebFetch", "Skill"]);
         assert!(setup.design && !setup.artifacts, "oferece o Claude Design sem exigi-lo");
@@ -370,7 +365,7 @@ mod tests {
         world.store.set_project("c1", Some("p1")).unwrap();
         let setup = prepare(&world).prepare(&world.conversation("c1"), "olá").unwrap();
         assert!(setup.read_dirs.is_empty() && setup.knowledge.is_none());
-        assert_eq!(setup.tools, "WebSearch,WebFetch,Skill,Artifact", "sem conhecimento, a conversa segue sem ler arquivos");
+        assert_eq!(setup.tools, CHAT_TOOLS);
 
         world.store.add_file("f1", "p1", "glossario.md", "SKU é o código do produto.").unwrap();
         let setup = prepare(&world).prepare(&world.conversation("c1"), "olá").unwrap();
@@ -379,7 +374,7 @@ mod tests {
         assert!(system.contains("na pasta /dados/knowledge/p1:\n- glossario.md (26 caracteres)"));
         assert!(!system.contains("SKU"), "o conteúdo fica em disco, fora do prompt");
         assert_eq!(setup.read_dirs, ["/dados/knowledge/p1"]);
-        assert_eq!(setup.tools, "WebSearch,WebFetch,Skill,Artifact,Read,Grep");
+        assert_eq!(setup.tools, CHAT_TOOLS);
         assert_eq!(setup.allowed_tools, ["WebSearch", "WebFetch", "Skill"], "a leitura não é liberada fora da pasta");
         let synced = world.knowledge.0.lock().unwrap().clone();
         assert_eq!(synced, [("p1".to_owned(), vec![("glossario.md".to_owned(), "SKU é o código do produto.".to_owned())])]);
@@ -396,6 +391,5 @@ mod tests {
         let setup = prepare(&world).prepare(&world.conversation("c1"), "olá").unwrap();
         assert!(setup.extra_system.unwrap().contains("glossario.md:\nSKU é o código do produto."), "o turno segue, com o conteúdo no prompt");
         assert!(setup.read_dirs.is_empty());
-        assert_eq!(setup.tools, "WebSearch,WebFetch,Skill,Artifact");
     }
 }

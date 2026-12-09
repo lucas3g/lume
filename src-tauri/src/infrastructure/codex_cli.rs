@@ -222,9 +222,10 @@ impl CodexMcp for CodexMcpLogins {
 /// O que o Codex pode fazer sozinho no turno. Fora do terminal ele não pergunta nada:
 /// o que passa do permitido é recusado pelo próprio CLI.
 fn sandbox(request: &TurnRequest) -> &'static str {
-    // Conversa comum não mexe em arquivos; "default" (ou uma lista com o Bash ou a edição, como a das
-    // etapas da esteira) é a sessão de agente em uma pasta.
-    let agent = request.tools == "default" || request.tools.split(',').any(|t| matches!(t.trim(), "Bash" | "Edit" | "Write"));
+    // Conversa comum só lê: lá o Claude pede autorização para editar e rodar comandos, e o Codex não
+    // pergunta. "default" (ou uma lista com o Bash ou a edição, como a das etapas da esteira) é a
+    // sessão de agente em uma pasta.
+    let agent = !request.chat && (request.tools == "default" || request.tools.split(',').any(|t| matches!(t.trim(), "Bash" | "Edit" | "Write")));
     if !agent {
         return "read-only";
     }
@@ -701,6 +702,8 @@ mod tests {
         assert_eq!(sandbox(&request), "read-only");
         request.permission_mode = "bypassPermissions".into();
         assert_eq!(sandbox(&request), "danger-full-access");
+        request.chat = true;
+        assert_eq!(sandbox(&request), "read-only", "a conversa comum só lê, mesmo com Bash e edição na lista");
     }
 
     /// Formato conferido em uma sessão gravada pelo Codex 0.95.

@@ -455,6 +455,7 @@ mod tests {
             design: false,
             account_connectors: true,
             background_tasks: true,
+            chat: false,
         }
     }
 

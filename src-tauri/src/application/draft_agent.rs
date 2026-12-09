@@ -101,6 +101,7 @@ pub(super) async fn one_shot(
         design: false,
         account_connectors,
         background_tasks: false,
+        chat: false,
     };
     let (mut control, _handle) = TurnControl::new();
     match ctx.engine.run_turn(&request, &mut control, &mut |_| {}).await {
