@@ -134,6 +134,13 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         }
     });
+    // No Windows o ícone do app (quadrado com contorno) vira bordas claras a 16px;
+    // o tray usa só o anel e o ponto, sem fundo.
+    #[cfg(windows)]
+    {
+        tray = tray.icon(tauri::image::Image::from_bytes(include_bytes!("../../icons/tray.png"))?);
+    }
+    #[cfg(not(windows))]
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
