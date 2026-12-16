@@ -163,7 +163,7 @@ impl ManageProjects {
             Some(id) => self.projects.get(id)?,
             None => None,
         };
-        let (folder, isolate) = existing.map_or((None, true), |p| (p.folder, p.isolate));
+        let (folder, isolate) = existing.map_or((None, false), |p| (p.folder, p.isolate));
         let project = Project {
             id: id.unwrap_or_else(|| self.ids.new_id()),
             name: name.to_owned(),
@@ -191,7 +191,7 @@ impl ManageProjects {
                     name: folder_name(&folder),
                     instructions: String::new(),
                     folder: Some(folder.clone()),
-                    isolate: true,
+                    isolate: false,
                 };
                 self.projects.save(&project)?;
                 project
