@@ -57,9 +57,8 @@
     { id: "settings", label: "Configurações", hint: "Preferências do Lume, como a forma de ver a esteira de bots", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" },
   ];
 
-  const matches = $derived(
-    chat.conversations.filter((c) => c.title.toLowerCase().includes(search.trim().toLowerCase())),
-  );
+  const term = $derived(search.trim().toLowerCase());
+  const found = (text: string) => text.toLowerCase().includes(term);
 
   type ProjectOrder = "recent" | "name" | "created";
   const ORDER_LABEL: Record<ProjectOrder, string> = { recent: "Alterados recentemente", name: "Nome (A–Z)", created: "Ordem de criação" };
@@ -116,7 +115,9 @@
   const groups = $derived.by(() => {
     const known = new Set(projects.list.map((p) => p.id));
     const groupOf = (c: Conversation) => (c.project_id && known.has(c.project_id) ? c.project_id : NO_PROJECT);
-    const of = (id: string) => matches.filter((c) => groupOf(c) === id);
+    /** Na busca, o projeto cujo nome casa mostra todas as suas conversas; os outros, só as de título que casa. */
+    const of = (id: string, name = "") =>
+      chat.conversations.filter((c) => groupOf(c) === id && (found(c.title) || (!!name && found(name))));
     // Conta todas as conversas do grupo, não só as que a busca mostra: o aviso não some ao buscar.
     const waitingIn = new Set(chat.conversations.filter((c) => chat.permissions[c.id]).map(groupOf));
     const named = projects.list.map((p) => ({
@@ -124,7 +125,7 @@
       name: p.name,
       icon: PASTA,
       project: p as Project | null,
-      conversations: of(p.id),
+      conversations: of(p.id, p.name),
       waiting: waitingIn.has(p.id),
     }));
     const latest = (g: { conversations: Conversation[] }) => Math.max(0, ...g.conversations.map((c) => c.updated_at));
@@ -139,7 +140,7 @@
       waiting: waitingIn.has(NO_PROJECT),
     };
     const all = [...named, loose];
-    return search.trim() ? all.filter((g) => g.conversations.length || g.waiting) : all;
+    return term ? all.filter((g) => g.conversations.length || g.waiting || (g.project && found(g.name))) : all;
   });
 
   function when(c: Conversation): string {
