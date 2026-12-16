@@ -8,7 +8,6 @@
   import { pipelines } from "../state/pipelines.svelte";
   import type { Account, Conversation, Project, View } from "../types";
   import Logo from "./Logo.svelte";
-  import NewConversationDialog from "./NewConversationDialog.svelte";
 
   interface Props {
     view: View;
@@ -18,7 +17,6 @@
 
   let search = $state("");
   let searching = $state(false);
-  let choosing = $state(false);
   /** Grupos recolhidos (chave: id do projeto; "" é "Sem projeto"). */
   let collapsed = $state<Record<string, boolean>>({});
   /** Quantas sessões cada projeto mostra antes do "Ver todas"; grupos abertos por inteiro (mesma chave). */
@@ -163,13 +161,11 @@
 
   /** Conversa comum, sem pasta e sem projeto. */
   async function startChat() {
-    choosing = false;
     await open(null);
   }
 
   /** Escolhe uma pasta e abre uma sessão nela; a pasta vira um projeto. */
   async function startInFolder() {
-    choosing = false;
     const folder = await pickFolder({ directory: true, title: "Pasta do projeto" });
     if (typeof folder !== "string") return;
     await startAgentSession(folder);
@@ -214,9 +210,13 @@
   {/if}
 
   <div class="create">
-    <button type="button" class="btn grow" title="Começar uma conversa ou abrir uma pasta de projeto" aria-haspopup="dialog" onclick={() => (choosing = true)}>
+    <button type="button" class="btn grow" title="Perguntas, textos e ideias, sem acesso aos seus arquivos" onclick={startChat}>
       <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
       Nova conversa
+    </button>
+    <button type="button" class="btn grow" title="Escolher a pasta do projeto: o assistente trabalha nos arquivos dela" onclick={startInFolder}>
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d={PASTA} /></svg>
+      Selecionar projeto
     </button>
   </div>
 
@@ -337,14 +337,13 @@
   </button>
 </nav>
 
-<NewConversationDialog open={choosing} onclose={() => (choosing = false)} onchat={startChat} onfolder={startInFolder} />
 
 <style>
   nav { width: 272px; flex-shrink: 0; height: 100%; padding: 14px 10px 10px; display: flex; flex-direction: column; gap: 14px; background: var(--bg-side); border-right: 1px solid var(--border); font-size: 13px; line-height: 1.4; }
   .brand { display: flex; align-items: center; gap: 9px; padding: 2px 6px; }
   .name { flex: 1; font-family: var(--display); font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
   .search { width: 100%; min-height: 32px; }
-  .create { display: flex; gap: 6px; }
+  .create { display: flex; flex-direction: column; gap: 6px; }
   .create .btn { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 0 11px; }
   .grow { flex: 1; }
   .shortcuts { display: flex; flex-direction: column; gap: 1px; }
