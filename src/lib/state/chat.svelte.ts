@@ -224,7 +224,8 @@ export function cancelEdit(): void {
   chat.editing = null;
 }
 
-export async function send(text: string, options: SendOptions = {}): Promise<void> {
+/** Envia a mensagem; `false` quando o envio falhou (o motivo fica em `chat.outcomes`). */
+export async function send(text: string, options: SendOptions = {}): Promise<boolean> {
   const { model = DEFAULT_MODEL, agentId = null, projectId = null, effort, attachments = [], images = [] } = options;
   if (chat.editing) {
     const { messageId } = chat.editing;
@@ -250,24 +251,30 @@ export async function send(text: string, options: SendOptions = {}): Promise<voi
     chat.activeId = id = created.id;
     chat.messages = [];
   }
-  await deliver(id, text, attachments, images);
+  return deliver(id, text, attachments, images);
 }
 
 /** Inicia o turno de uma conversa que já existe (aberta ou não). */
-async function deliver(id: string, text: string, attachments: string[], images: PastedImage[]): Promise<void> {
+async function deliver(id: string, text: string, attachments: string[], images: PastedImage[]): Promise<boolean> {
   chat.outcomes[id] = null;
   chat.turns[id] = { text: "", status: null, account: null, context: [], waiting: false, running: [], toolsSince: null };
+  let sentId: number | null = null;
   if (chat.activeId === id) {
     const sent = localMessage("user", text || "Veja as imagens anexadas.");
     const names = [...attachments.map(fileName), ...images.map((i) => i.name)];
     if (names.length) sent.meta = JSON.stringify({ attachments: names, images });
     chat.messages.push(sent);
+    sentId = sent.id;
   }
   try {
     await api.sendMessage(id, text, attachments, images);
+    return true;
   } catch (e) {
     delete chat.turns[id];
     chat.outcomes[id] = { kind: "error", message: errorMessage(e) };
+    // A mensagem não foi enviada: sai da conversa (o texto volta para o campo).
+    if (sentId !== null) chat.messages = chat.messages.filter((m) => m.id !== sentId);
+    return false;
   }
 }
 

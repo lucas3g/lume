@@ -2,7 +2,7 @@
 
 use super::{command, stream::{parse_line, Observed}};
 use crate::application::{ports::{ChatEngine, TurnListener}, TurnControl};
-use crate::domain::chat::{Attachment, AttachmentKind, Injection, ARTIFACT_TOOL, PermissionDecision, SubagentStep, TurnEnd, TurnEvent, TurnRequest};
+use crate::domain::chat::{reference_note, Attachment, AttachmentKind, Injection, ARTIFACT_TOOL, PermissionDecision, SubagentStep, TurnEnd, TurnEvent, TurnRequest};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::{collections::{HashMap, HashSet}, path::PathBuf, process::Stdio};
@@ -176,6 +176,12 @@ impl ClaudeCliEngine {
         for dir in &request.read_dirs {
             cmd.args(["--add-dir", dir]);
         }
+        // A pasta dos arquivos grandes anexados, para a IA poder lê-los.
+        for attachment in request.attachments.iter().filter(|a| a.kind == AttachmentKind::Reference) {
+            if let Some(dir) = std::path::Path::new(&attachment.data).parent() {
+                cmd.arg("--add-dir").arg(dir);
+            }
+        }
         cmd.current_dir(&request.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -191,6 +197,7 @@ fn attachment_block(attachment: &Attachment) -> Value {
         AttachmentKind::Text => json!({ "type": "text", "text": format!("Arquivo anexado — {}:\n{}", attachment.name, attachment.data) }),
         AttachmentKind::Image => json!({ "type": "image", "source": source }),
         AttachmentKind::Pdf => json!({ "type": "document", "source": source }),
+        AttachmentKind::Reference => json!({ "type": "text", "text": reference_note(attachment) }),
     }
 }
 

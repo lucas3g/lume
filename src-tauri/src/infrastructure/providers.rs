@@ -8,7 +8,7 @@ use crate::application::{
 };
 use crate::domain::{
     account::{Identity, Provider, UsageLimit},
-    chat::{Attachment, AttachmentKind, RateInfo, TurnEnd, TurnRequest},
+    chat::{reference_note, Attachment, AttachmentKind, RateInfo, TurnEnd, TurnRequest},
 };
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -153,6 +153,10 @@ impl Prompt {
     fn attach(&mut self, attachment: &Attachment) {
         if attachment.kind == AttachmentKind::Text {
             self.text.push_str(&format!("Arquivo anexado — {}:\n{}\n\n", attachment.name, attachment.data));
+            return;
+        }
+        if attachment.kind == AttachmentKind::Reference {
+            self.text.push_str(&format!("{}\n\n", reference_note(attachment)));
             return;
         }
         match self.save(attachment) {

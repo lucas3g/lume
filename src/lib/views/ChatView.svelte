@@ -469,12 +469,23 @@
       await sendNow(id, queuedId);
       return;
     }
+    const unsent = { text: draft, attachments: files, pasted };
     draft = "";
     attachments = [];
     pasted = [];
     // A conversa nova ganha id durante o envio: o rascunho enviado não pode ficar para a próxima.
     saveDraft(draftKey, { text: "", attachments: [], pasted: [] });
-    await send(text, { model, agentId, projectId, effort, attachments: files, images });
+    let delivered = false;
+    try {
+      delivered = await send(text, { model, agentId, projectId, effort, attachments: files, images });
+    } finally {
+      // Falhou o envio: o que foi escrito volta para o campo, para não se perder.
+      if (!delivered && !draft && !attachments.length && !pasted.length) {
+        draft = unsent.text;
+        attachments = unsent.attachments;
+        pasted = unsent.pasted;
+      }
+    }
   }
 
   // Um painel pediu para inserir texto no campo (ex.: comentário em uma linha do diff).

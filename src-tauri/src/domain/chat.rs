@@ -343,6 +343,9 @@ pub enum AttachmentKind {
     Text,
     Image,
     Pdf,
+    /// Grande demais (ou binário, como uma planilha) para ir junto da mensagem:
+    /// segue só o caminho, e a IA lê o arquivo por partes com as próprias ferramentas.
+    Reference,
 }
 
 /// Mensagem que o usuário mandou durante um turno em andamento, para o agente ler
@@ -361,8 +364,17 @@ pub struct Attachment {
     pub name: String,
     pub kind: AttachmentKind,
     pub media_type: String,
-    /// Conteúdo: o próprio texto, ou base64 para imagens e PDFs.
+    /// Conteúdo: o próprio texto, base64 para imagens e PDFs, ou o caminho do arquivo (`Reference`).
     pub data: String,
+}
+
+/// O aviso que substitui o conteúdo de um anexo grande demais para ir junto da mensagem.
+pub fn reference_note(attachment: &Attachment) -> String {
+    format!(
+        "Arquivo anexado — {}: grande demais para ir junto da mensagem; está em {}. \
+         Leia-o com suas ferramentas, por partes (PDF por intervalos de páginas; planilhas e outros binários com um script).",
+        attachment.name, attachment.data
+    )
 }
 
 #[cfg(test)]

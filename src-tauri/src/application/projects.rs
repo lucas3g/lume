@@ -262,6 +262,9 @@ impl ManageProjects {
         let mut used: usize = self.projects.files(project_id)?.iter().map(|f| f.size).sum();
         for path in paths {
             let file = self.files.load(path)?;
+            if file.kind == AttachmentKind::Reference {
+                return Err(AppError(format!("{}: o conhecimento do projeto aceita só arquivos de texto de até 500 KB.", file.name)));
+            }
             if file.kind != AttachmentKind::Text {
                 return Err(AppError(format!("{}: o conhecimento do projeto aceita só arquivos de texto.", file.name)));
             }
