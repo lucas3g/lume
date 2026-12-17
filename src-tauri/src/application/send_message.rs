@@ -11,7 +11,7 @@ use super::{
         Settings, SkillRepository, SwitchLog,
     },
     stall::{resume_prompt, Watch, MAX_STALLS},
-    turn_setup::PrepareTurn,
+    turn_setup::{PrepareTurn, LANGUAGE_GUIDE},
     AppError, AppResult, ChatEvent, PendingUsers, TurnControl,
 };
 use crate::domain::permission::{needs_you, AUTO_APPROVE_PREFIX};
@@ -321,12 +321,12 @@ impl SendMessage {
                 Some(_) if carry_on && stall_note.is_some() => resume_prompt(stall_note.as_deref().unwrap_or_default()),
                 Some(_) if carry_on && background_left => CONTINUE_BACKGROUND_PROMPT.to_owned(),
                 Some(_) if carry_on => CONTINUE_PROMPT.to_owned(),
-                Some(_) if rules_changed || knowledge_changed => updated_instructions(
+                Some(_) => resumed_prompt(
                     rules_changed.then(|| setup.rules.as_deref().unwrap_or_default()),
                     knowledge_changed.then(|| setup.knowledge.as_deref().unwrap_or_default()),
                     text,
                 ),
-                _ => text.to_owned(),
+                None => text.to_owned(),
             };
             let request = TurnRequest {
                 provider: account.provider,
@@ -769,10 +769,11 @@ fn fingerprint(standing: Option<&str>) -> String {
     }
 }
 
-/// Mensagem de uma sessão retomada cujas instruções ou arquivos de conhecimento mudaram
-/// depois que ela abriu: só a parte que mudou vai na frente, marcada como aviso do aplicativo.
-fn updated_instructions(rules: Option<&str>, knowledge: Option<&str>, text: &str) -> String {
-    let mut note = String::new();
+/// Mensagem de uma sessão retomada, com um aviso do aplicativo na frente. O CLI ignora o prompt de
+/// sistema ao retomar: o idioma vai sempre, e das instruções e do conhecimento só o que mudou
+/// depois que a sessão abriu.
+fn resumed_prompt(rules: Option<&str>, knowledge: Option<&str>, text: &str) -> String {
+    let mut note = format!("{LANGUAGE_GUIDE}\n");
     if let Some(rules) = rules {
         let rules = if rules.is_empty() { "Nenhuma instrução de projeto ou de agente está em vigor." } else { rules };
         note.push_str(&format!(
@@ -1301,14 +1302,21 @@ mod tests {
         let engine = ScriptedEngine::new(|req, call| {
             match call {
                 1 => assert_eq!(req.prompt, "oi", "sessão nova: as instruções vão no prompt de sistema"),
-                2 => assert_eq!(req.prompt, "tudo bem?", "nada mudou desde que a sessão abriu"),
+                2 => {
+                    assert_eq!(crate::domain::chat::without_app_note(&req.prompt), "tudo bem?");
+                    assert!(req.prompt.contains(LANGUAGE_GUIDE), "o CLI ignora o prompt de sistema ao retomar: o idioma segue na mensagem");
+                    assert!(!req.prompt.contains("atualizadas"), "nada mudou desde que a sessão abriu");
+                }
                 3 => {
                     assert_eq!(req.resume.as_deref(), Some("s1"));
                     assert!(req.prompt.contains("Responda em português.") && req.prompt.ends_with("e agora?"));
                     assert!(!req.prompt.contains("SKU"), "o conhecimento não mudou e não é reenviado");
                     assert_eq!(crate::domain::chat::without_app_note(&req.prompt), "e agora?");
                 }
-                _ => assert_eq!(req.prompt, "de novo", "a sessão já recebeu as instruções novas"),
+                _ => {
+                    assert_eq!(crate::domain::chat::without_app_note(&req.prompt), "de novo");
+                    assert!(!req.prompt.contains("Responda em português."), "a sessão já recebeu as instruções novas");
+                }
             }
             (vec![], TurnEnd::Done { session_id: Some("s1".into()), text: "ok".into() })
         });

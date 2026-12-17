@@ -32,6 +32,12 @@ const CHAT_TOOLS: &str = "WebSearch,WebFetch,Skill,Artifact,Read,Grep,Glob,Bash,
 /// Sessão de agente: o conjunto padrão de ferramentas do provedor.
 const AGENT_TOOLS: &str = "default";
 
+/// Vai no topo das instruções da sessão e, como o CLI ignora o prompt de sistema ao retomá-la, também
+/// junto de cada mensagem retomada: sem isso, numa sessão longa o modelo passa a seguir o idioma do
+/// system prompt do provedor e da saída das ferramentas, que vêm em inglês.
+pub(crate) const LANGUAGE_GUIDE: &str = "Responda sempre em português do Brasil, mesmo quando ferramentas, arquivos, logs ou \
+mensagens de erro estiverem em inglês. Termos técnicos e identificadores de código ficam como no original.";
+
 /// Orienta o modelo a entregar conteúdo visual de um jeito que o painel de artifacts exibe.
 const HTML_GUIDE: &str = "Quando o usuário pedir uma página, interface, gráfico, diagrama ou documento visual, \
 entregue um único bloco de código ```html completo e autossuficiente (CSS e JavaScript embutidos, sem depender de \
@@ -205,7 +211,7 @@ impl PrepareTurn {
         let rules = [project.as_ref().and_then(project_rules), instructions].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
         let rules = (!rules.is_empty()).then_some(rules);
         let guides = stage.is_none().then(|| format!("{}\n\n{CALLOUT_GUIDE}", if conversation.is_agent() { format!("{HTML_GUIDE} {AGENT_DESIGN_GUIDE}") } else { DESIGN_GUIDE.to_owned() }));
-        let sections: Vec<String> = [guides, rules.clone(), knowledge.clone(), earlier, context_prompt(&snippets)]
+        let sections: Vec<String> = [Some(LANGUAGE_GUIDE.to_owned()), guides, rules.clone(), knowledge.clone(), earlier, context_prompt(&snippets)]
             .into_iter()
             .flatten()
             .collect();
@@ -283,6 +289,7 @@ mod tests {
         assert!(setup.design && !setup.artifacts, "oferece o Claude Design sem exigi-lo");
         assert!(setup.denied_skills.is_empty() && setup.mcp_config.is_none() && setup.context_titles.is_empty());
         let system = setup.extra_system.unwrap();
+        assert!(system.starts_with(LANGUAGE_GUIDE), "o idioma vem antes de tudo");
         assert!(system.contains("Claude Design"));
         assert!(system.contains("[!ENTREGUE]") && system.contains("[!ACAO]"), "pede os destaques que o chat mostra como cartões");
     }
@@ -340,6 +347,7 @@ mod tests {
         assert_eq!(setup.tools, "Read,Bash,Task,ToolSearch", "sem as ferramentas que o papel não usa nem as de edição");
         assert!(setup.context_titles.is_empty(), "trechos de outras etapas só confundiriam o bot");
         let system = setup.extra_system.unwrap_or_default();
+        assert!(system.starts_with(LANGUAGE_GUIDE), "a esteira também responde em português");
         assert!(!system.contains("Claude Design"));
         assert!(!system.contains("[!ENTREGUE]"), "a etapa da esteira não escreve para o chat");
         assert!(!setup.design, "a etapa da esteira não ganha o Claude Design da conversa comum");
