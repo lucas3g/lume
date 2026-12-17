@@ -40,7 +40,7 @@
   import TodoCard from "../components/TodoCard.svelte";
   import ToolGroup from "../components/ToolGroup.svelte";
   import ToolRow from "../components/ToolRow.svelte";
-  import { describeFile, folderName, formatTime, formatWhen, fullDate, isoDate, renderMarkdown, renderStreamingMarkdown } from "../format";
+  import { describeFile, folderName, formatDuration, formatTime, formatWhen, fullDate, isoDate, renderMarkdown, renderStreamingMarkdown } from "../format";
   import { accounts, activeAccount } from "../state/accounts.svelte";
   import { agents } from "../state/agents.svelte";
   import { api, errorMessage } from "../api";
@@ -49,11 +49,11 @@
   import { projectName, projects } from "../state/projects.svelte";
   import { refreshStatus, togglePanel, workspace, type Panel } from "../state/workspace.svelte";
   import { closeSubagent, loadSubagents, openSubagent, runOf, runsOf, statusLabel, subagents } from "../state/subagents.svelte";
-  import { EXIT_PLAN, groupThread, isAgentTool, parseToolUse, planCount, touchedFiles, type ThreadBlock, type ToolUse } from "../tools";
+  import { EXIT_PLAN, groupThread, isAgentTool, parseToolUse, planCount, summarize, touchedFiles, type ThreadBlock, type ToolUse } from "../tools";
   import { pastedImageFiles, readPastedImage } from "../paste";
   import { DEFAULT_EFFORT, DEFAULT_MODEL, MODES, SCOPE_ALL, type Message, type PastedImage, type View } from "../types";
   import { onMount } from "svelte";
-  import { dayClock } from "../state/clock.svelte";
+  import { dayClock, liveClock, useLiveClock } from "../state/clock.svelte";
 
   interface Props {
     onnavigate: (view: View) => void;
@@ -128,6 +128,11 @@
 
   const conversation = $derived(activeConversation());
   const turn = $derived(chat.activeId ? chat.turns[chat.activeId] : undefined);
+  /** Comandos da conversa aberta que seguem rodando em segundo plano. */
+  const backgroundTools = $derived(turn?.background ?? []);
+  $effect(() => {
+    if (backgroundTools.length) return useLiveClock();
+  });
   /** A conversa em blocos: mensagens, grupos de ações (com as que ainda rodam) e a lista de tarefas. */
   const thread = $derived(groupThread(chat.messages, turn?.running ?? []));
   /** O agente ainda está na última sequência de ações: nada escrito depois dela. */
@@ -825,6 +830,21 @@
                 <span class="agent-activity">{run.activity ?? (run.background ? "em segundo plano" : "trabalhando")}</span>
                 <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6" /></svg>
               </button>
+            {/each}
+          </div>
+        {/if}
+
+        {#if backgroundTools.length}
+          <div class="agents" role="group" aria-label="Comandos em segundo plano">
+            {#each backgroundTools as tool (tool.id)}
+              {@const command = typeof tool.input.command === "string" ? tool.input.command : ""}
+              {@const summary = summarize(tool.name, tool.input)}
+              <div class="agent-chip" title={command || undefined}>
+                <span class="pulse" aria-hidden="true"></span>
+                <!-- A descrição do comando vem como rótulo; sem ela, o próprio comando. -->
+                <span class="agent-name">{summary.target || summary.label || "Comando"}</span>
+                <span class="agent-activity">em segundo plano · {formatDuration(liveClock.now - tool.startedAt)}</span>
+              </div>
             {/each}
           </div>
         {/if}

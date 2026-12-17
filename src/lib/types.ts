@@ -125,7 +125,8 @@ export type ChatEvent = { conversation_id: string } & (
   | { kind: "waiting"; text: string }
   | { kind: "tool"; name: string }
   | { kind: "tool_start"; id: string; name: string; input: string }
-  | { kind: "tool_task"; id: string }
+  | { kind: "tool_task"; id: string; background: boolean }
+  | { kind: "task_done"; id: string }
   | { kind: "step" }
   | { kind: "injected"; id: string }
   | { kind: "permission"; request_id: string; tool: string; input: string; description: string }

@@ -94,8 +94,10 @@ pub enum ChatEvent {
     Tool { name: String },
     /// Uma ferramenta começou a rodar (argumentos completos); vira mensagem gravada quando termina.
     ToolStart { id: String, name: String, input: String },
-    /// A ferramenta em execução virou tarefa e já pode ir para segundo plano.
-    ToolTask { id: String },
+    /// A ferramenta em execução virou tarefa: com `background`, já roda em segundo plano; senão, pode ir para lá.
+    ToolTask { id: String, background: bool },
+    /// Uma tarefa que não é subagente (ex.: comando do terminal em segundo plano) terminou.
+    TaskDone { id: String },
     /// Algo foi gravado na conversa (trecho de texto ou uso de ferramenta): recarregue as mensagens.
     Step,
     /// Uma mensagem enviada durante o turno foi lida pelo agente e gravada na conversa.

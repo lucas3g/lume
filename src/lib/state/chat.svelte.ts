@@ -20,6 +20,8 @@ export interface Turn {
   waiting: boolean;
   /** Ferramentas rodando agora, antes de virarem mensagens gravadas. */
   running: RunningTool[];
+  /** Comandos que seguem rodando em segundo plano depois de a chamada deles voltar. */
+  background: RunningTool[];
   /** Quando começou a sequência de ferramentas em curso (ms); texto do agente encerra a sequência. */
   toolsSince: number | null;
 }
@@ -257,7 +259,7 @@ export async function send(text: string, options: SendOptions = {}): Promise<boo
 /** Inicia o turno de uma conversa que já existe (aberta ou não). */
 async function deliver(id: string, text: string, attachments: string[], images: PastedImage[]): Promise<boolean> {
   chat.outcomes[id] = null;
-  chat.turns[id] = { text: "", status: null, account: null, context: [], waiting: false, running: [], toolsSince: null };
+  chat.turns[id] = { text: "", status: null, account: null, context: [], waiting: false, running: [], background: [], toolsSince: null };
   let sentId: number | null = null;
   if (chat.activeId === id) {
     const sent = localMessage("user", text || "Veja as imagens anexadas.");
@@ -387,9 +389,15 @@ export function backgroundTool(toolId: string): void {
   const id = chat.activeId;
   const tool = id ? chat.turns[id]?.running.find((r) => r.id === toolId) : undefined;
   if (!id || !tool || tool.backgrounded) return;
-  // Já esconde o botão; volta se o pedido não chegou à CLI (ex.: o comando acabou antes).
+  // Já esconde o botão e mostra o aviso (antes de o fim do comando poder chegar); volta se o
+  // pedido não chegou à CLI (ex.: o comando acabou antes).
+  const turn = chat.turns[id];
   tool.backgrounded = true;
-  const undo = () => tool && (tool.backgrounded = false);
+  turn.background.push({ ...tool });
+  const undo = () => {
+    tool.backgrounded = false;
+    turn.background = turn.background.filter((b) => b.id !== toolId);
+  };
   void api.backgroundTool(id, toolId).then((sent) => sent || undo(), undo);
 }
 
@@ -478,7 +486,7 @@ function takeRecorded(id: string): void {
 export function handleChatEvent(event: ChatEvent): void {
   const id = event.conversation_id;
   if (!chat.turns[id] && TURN_ACTIVITY.has(event.kind)) {
-    chat.turns[id] = { text: "", status: null, account: null, context: [], waiting: false, running: [], toolsSince: null };
+    chat.turns[id] = { text: "", status: null, account: null, context: [], waiting: false, running: [], background: [], toolsSince: null };
   }
   const turn = chat.turns[id];
   if (turn?.waiting && MAIN_ACTIVITY.has(event.kind)) turn.waiting = false;
@@ -530,9 +538,18 @@ export function handleChatEvent(event: ChatEvent): void {
       break;
     case "tool_task": {
       const tool = turn?.running.find((r) => r.id === event.id);
-      if (tool) tool.task = true;
+      if (!tool) break;
+      tool.task = true;
+      // Já começou em segundo plano: não há o que mandar para lá, e o comando ganha o aviso.
+      if (event.background) {
+        tool.backgrounded = true;
+        if (!turn?.background.some((b) => b.id === event.id)) turn?.background.push({ ...tool });
+      }
       break;
     }
+    case "task_done":
+      if (turn) turn.background = turn.background.filter((b) => b.id !== event.id);
+      break;
     case "step":
       // Um trecho de texto ou uso de ferramenta foi gravado: passa a vir da lista de mensagens.
       takeRecorded(id);
@@ -573,6 +590,7 @@ export function handleChatEvent(event: ChatEvent): void {
         turn.text = "";
         turn.status = null;
         turn.running = [];
+        turn.background = [];
         turn.toolsSince = null;
       }
       break;

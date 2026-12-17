@@ -654,6 +654,10 @@ impl SendMessage {
             TurnEvent::Subagent { parent, step } => {
                 let lifecycle = matches!(step, SubagentStep::Progress { .. } | SubagentStep::Finished { .. });
                 if lifecycle && !journal.subagents.contains(parent) {
+                    // Fim de outra tarefa (ex.: comando em segundo plano): a interface tira o aviso dela.
+                    if matches!(step, SubagentStep::Finished { .. }) {
+                        self.emit(conversation_id, ChatEvent::TaskDone { id: parent.clone() });
+                    }
                     return;
                 }
                 journal.subagents.insert(parent.clone());
@@ -679,9 +683,9 @@ impl SendMessage {
                 self.emit(conversation_id, ChatEvent::Waiting { text });
             }
             TurnEvent::Tool(name) => self.emit(conversation_id, ChatEvent::Tool { name: name.clone() }),
-            // Já em segundo plano: não há o que mandar para lá.
-            TurnEvent::ToolTask(id, false) => self.emit(conversation_id, ChatEvent::ToolTask { id: id.clone() }),
-            TurnEvent::ToolTask(_, true) => {}
+            TurnEvent::ToolTask(id, background) => {
+                self.emit(conversation_id, ChatEvent::ToolTask { id: id.clone(), background: *background })
+            }
             TurnEvent::Rate(rate) => {
                 if self.accounts.set_usage(account_id, rate).is_ok() {
                     self.events.accounts_changed();
@@ -967,6 +971,26 @@ mod tests {
         let shown: Vec<(&str, &str)> = messages.iter().map(|m| (m.role.as_str(), m.content.as_str())).collect();
         assert_eq!(shown, [("user", "olá"), ("assistant", "Vou começar."), ("user", "diga BANANA"), ("assistant", "Feito, com BANANA.")]);
         assert!(world.events.chat_events().contains(&ChatEvent::Injected { id: "primeira".into() }));
+    }
+
+    #[tokio::test]
+    async fn background_command_is_announced_until_it_finishes() {
+        let world = World::with_accounts(vec![sample("pessoal", 1)]);
+        let engine = ScriptedEngine::new(|_, _| {
+            let finished = SubagentStep::Finished { status: "completed".into(), summary: String::new() };
+            let events = vec![
+                TurnEvent::ToolTask("b1".into(), true),
+                TurnEvent::Subagent { parent: "b1".into(), step: SubagentStep::Progress { description: "x".into() } },
+                TurnEvent::Subagent { parent: "b1".into(), step: finished },
+            ];
+            (events, TurnEnd::Done { session_id: None, text: "ok".into() })
+        });
+        use_case(&world, engine).execute("c1", "olá", &[], vec![], TurnControl::new().0).await.unwrap();
+
+        let events = world.events.chat_events();
+        assert!(events.contains(&ChatEvent::ToolTask { id: "b1".into(), background: true }));
+        assert_eq!(events.iter().filter(|e| matches!(e, ChatEvent::TaskDone { .. })).count(), 1, "só o fim vira aviso");
+        assert!(events.contains(&ChatEvent::TaskDone { id: "b1".into() }));
     }
 
     #[tokio::test]
