@@ -45,6 +45,11 @@ const MAX_RESUME_CONTEXT_PERCENT: i64 = 50;
 /// Execução parada porque todas as contas atingiram o limite: quando a primeira deve voltar (0 sem
 /// previsão). Com a marca, a esteira retoma sozinha quando uma conta voltar.
 const RESUME_PREFIX: &str = "pipeline_resume:";
+/// Conversa da etapa que parou no limite com trabalho feito: na retomada, a etapa continua a sessão
+/// dela em vez de recomeçar (e reler tudo) numa nova.
+const PARKED_STAGE_PREFIX: &str = "pipeline_parked_stage:";
+/// Pedido à etapa que continua a sessão parada no limite.
+const CONTINUE_STAGE_PROMPT: &str = "As contas atingiram o limite no meio desta etapa e agora voltaram. Continue exatamente de onde parou, sem refazer o que já foi feito; confira o estado atual dos arquivos antes de seguir e termine com a resposta que a etapa pede.";
 /// Acompanhamento do CI do pull request da execução (JSON de `CiWatch`).
 const CI_PREFIX: &str = "pipeline_ci:";
 /// Mensagem do commit da correção do CI quando o Relator não sugere uma.
@@ -487,15 +492,30 @@ impl ManagePipelines {
 
     async fn run_stage(&self, run: &mut PipelineRun, stages: &[StageRun], role: Role, runner: &dyn StageRunner) -> AppResult<()> {
         let mut ctx = context_for(stages);
+        // A etapa parou no limite com trabalho feito: continua a mesma sessão, de qualquer tamanho
+        // (refazer o trabalho sairia mais caro que reprocessar o contexto uma vez).
+        let parked_key = format!("{PARKED_STAGE_PREFIX}{}", run.id);
+        let parked_conversation = self.settings.text(&parked_key).filter(|t| !t.is_empty());
+        let continuing = match &parked_conversation {
+            Some(id) if stages.last().is_some_and(|s| s.role == role && s.status == StageStatus::Failed && &s.conversation_id == id) => {
+                self.conversations.get(id)?.filter(|c| c.cli_session_id.is_some()).map(|c| c.id)
+            }
+            _ => None,
+        };
+        // A marca só sai quando a continuação termina: se o app fechar ou o turno falhar no meio dela,
+        // a próxima retomada ainda continua a sessão.
+        if parked_conversation.is_some() && continuing.is_none() {
+            self.settings.set_text(&parked_key, "")?;
+        }
         // Rodando de novo, o papel continua a sessão da passagem anterior (o que já leu vem do cache),
         // a não ser que ela não possa ser retomada ou já esteja grande demais.
-        let resumed = match session_to_continue(role, stages) {
+        let resumed = match session_to_continue(role, stages).filter(|_| continuing.is_none()) {
             Some(id) => self
                 .conversations
                 .get(id)?
                 .filter(|c| c.cli_session_id.is_some() && c.context_percent.unwrap_or(0) < MAX_RESUME_CONTEXT_PERCENT)
                 .map(|c| c.id),
-            None => None,
+            None => continuing.clone(),
         };
         ctx.resumed = resumed.is_some();
         let mut reviewed = None;
@@ -519,11 +539,11 @@ impl ManagePipelines {
         }
         // Os prints do último ajuste vão ao Implementador na primeira passagem depois dele, mesmo na
         // sessão continuada (que já viu as imagens do pedido, mas não estas).
-        let feedback_images = match feedback_awaiting_implementer(role, stages) {
+        let feedback_images = match feedback_awaiting_implementer(role, stages).filter(|_| continuing.is_none()) {
             Some(stage_id) => self.pipelines.images(&feedback_images_key(&run.id, stage_id))?,
             None => vec![],
         };
-        let mut prompt = stage_prompt(role, run, &ctx);
+        let mut prompt = if continuing.is_some() { CONTINUE_STAGE_PROMPT.to_owned() } else { stage_prompt(role, run, &ctx) };
         if !feedback_images.is_empty() {
             prompt.push_str(&format!(
                 "\nO usuário anexou ao ajuste {} imagem(ns) (prints do que não funcionou): use-as para entender o problema.",
@@ -644,6 +664,9 @@ impl ManagePipelines {
         };
         stage.finished_at = Some(self.clock.now());
         self.pipelines.save_stage(&stage)?;
+        if continuing.is_some() && matches!(stage.status, StageStatus::Done | StageStatus::Returned) {
+            self.settings.set_text(&parked_key, "")?;
+        }
         // Só uma revisão que terminou conta como vista: a que falhou ou foi cancelada roda de novo com o mesmo diff.
         if let Some(tree) = reviewed.filter(|_| matches!(stage.status, StageStatus::Done | StageStatus::Returned)) {
             self.settings.set_text(&format!("{REVIEWED_PREFIX}{}", run.id), &tree)?;
@@ -665,6 +688,11 @@ impl ManagePipelines {
             let note = match parked {
                 Some(parked) => {
                     self.settings.set_text(&format!("{RESUME_PREFIX}{}", run.id), &parked.resets_at.unwrap_or(0).to_string())?;
+                    // O trabalho feito ficou na sessão da conversa: a retomada continua dela. A continuação
+                    // que parou de novo antes de fazer mais nada ainda tem o trabalho da primeira tentativa.
+                    if (parked.continuing || continuing.is_some()) && self.conversations.get(&conversation_id)?.is_some_and(|c| c.cli_session_id.is_some()) {
+                        self.settings.set_text(&parked_key, &conversation_id)?;
+                    }
                     format!("{}: todas as contas atingiram o limite. A esteira continua sozinha quando uma conta voltar.", role.label())
                 }
                 None => format!("{} não terminou: {}", role.label(), stage.output.clone().unwrap_or_default()),
@@ -1129,6 +1157,7 @@ impl ManagePipelines {
         // A foto da última revisão e a marca da cópia só servem à execução: apagada ela, não ficam para trás.
         self.settings.set_flag(&format!("{WORKTREE_READY_PREFIX}{run_id}"), false)?;
         self.settings.set_text(&format!("{RESUME_PREFIX}{run_id}"), "")?;
+        self.settings.set_text(&format!("{PARKED_STAGE_PREFIX}{run_id}"), "")?;
         self.settings.set_text(&format!("{CI_PREFIX}{run_id}"), "")?;
         self.settings.set_text(&format!("{REVIEWED_PREFIX}{run_id}"), "")
     }
@@ -1372,12 +1401,14 @@ mod tests {
         connectors_off: Mutex<Vec<bool>>,
         /// Toda chamada para no limite de todas as contas, como o turno real faria.
         parks_on: Option<Arc<ParkedTurns>>,
+        /// Só a primeira chamada para no limite de todas as contas; o `bool` diz se já havia trabalho feito.
+        parks_once: Mutex<Option<(Arc<ParkedTurns>, bool)>>,
     }
 
     impl Bots {
         fn new(answers: Vec<AppResult<&str>>) -> Bots {
             let answers = answers.into_iter().rev().map(|a| a.map(str::to_owned)).collect();
-            Bots { answers: Mutex::new(answers), prompts: Mutex::default(), images: Mutex::default(), spends_on: None, connectors_off: Mutex::default(), parks_on: None }
+            Bots { answers: Mutex::new(answers), prompts: Mutex::default(), images: Mutex::default(), spends_on: None, connectors_off: Mutex::default(), parks_on: None, parks_once: Mutex::default() }
         }
 
         fn spending(answers: Vec<AppResult<&str>>, world: &World) -> Bots {
@@ -1393,6 +1424,10 @@ mod tests {
                 self.connectors_off.lock().unwrap().push(store.flag(&format!("{NO_ACCOUNT_CONNECTORS_PREFIX}{conversation_id}"), false));
                 // Como o turno real, a primeira resposta abre a sessão no provedor, que a próxima etapa do papel continua.
                 store.update(conversation_id, None, Some(&format!("sessao-{conversation_id}")), None).unwrap();
+            }
+            if let Some((parked, continuing)) = self.parks_once.lock().unwrap().take() {
+                parked.park(conversation_id, crate::application::parked::Parked { resets_at: Some(5000), continuing, stage: true, message_id: None }).unwrap();
+                return Err(AppError("a etapa terminou sem resposta".into()));
             }
             if let Some(parked) = &self.parks_on {
                 parked.park(conversation_id, crate::application::parked::Parked { resets_at: Some(5000), continuing: false, stage: true, message_id: None }).unwrap();
@@ -2052,6 +2087,73 @@ mod tests {
 
         let only_request = uc.start(StartInput { request: "Corrigir o frete\ncom CEP vazio".into(), ..input(None) }).unwrap();
         assert_eq!(only_request.title, "Corrigir o frete", "sem título, vale a primeira linha do pedido");
+    }
+
+    /// Para a primeira etapa no limite (com ou sem trabalho feito), retoma e devolve a etapa parada e a que rodou depois.
+    async fn stop_at_limit_and_resume(continuing: bool) -> (StageRun, StageRun, Vec<String>) {
+        let (world, uc, _vcs) = setup(false);
+        let run = uc.start(StartInput { request: "Trocar a cor do botão".into(), title: "Cor".into(), ..input(None) }).unwrap();
+        let bots = Bots { parks_once: Mutex::new(Some((uc.parked.clone(), continuing))), ..Bots::spending(vec![Ok("feito")], &world) };
+        uc.advance(&run.id, &bots).await.unwrap();
+        let stopped = uc.detail(&run.id).unwrap();
+        let parked = stopped.stages.last().unwrap().clone();
+        assert_eq!((stopped.run.status, parked.status, stopped.waiting_account), (RunStatus::Failed, StageStatus::Failed, true));
+        uc.retry(&run.id).unwrap();
+        uc.advance(&run.id, &bots).await.unwrap();
+        let again = uc.detail(&run.id).unwrap().stages[stopped.stages.len()].clone();
+        assert_eq!(again.role, parked.role);
+        let prompts = bots.prompts.lock().unwrap().clone();
+        (parked, again, prompts)
+    }
+
+    #[tokio::test]
+    async fn stage_stopped_mid_work_continues_its_session_when_resumed() {
+        let (parked, again, prompts) = stop_at_limit_and_resume(true).await;
+        assert_eq!(again.conversation_id, parked.conversation_id, "a mesma sessão, com o que já foi feito");
+        assert_eq!((prompts[0].as_str(), again.input.as_str()), (CONTINUE_STAGE_PROMPT, CONTINUE_STAGE_PROMPT), "só o pedido de continuar");
+    }
+
+    #[tokio::test]
+    async fn continuation_stopped_again_before_new_work_still_continues_the_session() {
+        let (world, uc, _vcs) = setup(false);
+        let run = uc.start(StartInput { request: "Trocar a cor do botão".into(), title: "Cor".into(), ..input(None) }).unwrap();
+        let first = Bots { parks_once: Mutex::new(Some((uc.parked.clone(), true))), ..Bots::spending(vec![], &world) };
+        uc.advance(&run.id, &first).await.unwrap();
+        let parked = uc.detail(&run.id).unwrap().stages.last().unwrap().clone();
+        // A continuação para no limite logo de cara: nenhuma conta trabalhou nela.
+        uc.retry(&run.id).unwrap();
+        let second = Bots { parks_once: Mutex::new(Some((uc.parked.clone(), false))), ..Bots::spending(vec![], &world) };
+        uc.advance(&run.id, &second).await.unwrap();
+        uc.retry(&run.id).unwrap();
+        let third = Bots::spending(vec![Ok("feito")], &world);
+        uc.advance(&run.id, &third).await.unwrap();
+        let again = uc.detail(&run.id).unwrap().stages[2].clone();
+        assert_eq!(again.conversation_id, parked.conversation_id, "a sessão com o trabalho da primeira tentativa");
+        assert_eq!(third.prompts.lock().unwrap()[0], CONTINUE_STAGE_PROMPT);
+    }
+
+    #[tokio::test]
+    async fn continuation_that_fails_midway_still_continues_the_session_on_retry() {
+        let (world, uc, _vcs) = setup(false);
+        let run = uc.start(StartInput { request: "Trocar a cor do botão".into(), title: "Cor".into(), ..input(None) }).unwrap();
+        let first = Bots { parks_once: Mutex::new(Some((uc.parked.clone(), true))), ..Bots::spending(vec![], &world) };
+        uc.advance(&run.id, &first).await.unwrap();
+        let parked = uc.detail(&run.id).unwrap().stages.last().unwrap().clone();
+        // A continuação cai por outro motivo (ou o app fecha no meio dela).
+        uc.retry(&run.id).unwrap();
+        uc.advance(&run.id, &Bots::spending(vec![Err(AppError("caiu".into()))], &world)).await.unwrap();
+        uc.retry(&run.id).unwrap();
+        let third = Bots::spending(vec![Ok("feito")], &world);
+        uc.advance(&run.id, &third).await.unwrap();
+        assert_eq!(uc.detail(&run.id).unwrap().stages[2].conversation_id, parked.conversation_id);
+        assert_eq!(third.prompts.lock().unwrap()[0], CONTINUE_STAGE_PROMPT);
+    }
+
+    #[tokio::test]
+    async fn stage_stopped_before_any_work_starts_over_when_resumed() {
+        let (parked, again, prompts) = stop_at_limit_and_resume(false).await;
+        assert_ne!(again.conversation_id, parked.conversation_id);
+        assert_eq!(prompts[0], parked.input, "o pedido inteiro da etapa, de novo");
     }
 
     #[tokio::test]
