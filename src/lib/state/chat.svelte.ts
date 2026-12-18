@@ -3,7 +3,7 @@
 import { api, errorMessage } from "../api";
 import { DEFAULT_MODEL, type ChatEvent, type Conversation, type Message, type PastedImage } from "../types";
 import { loadProjects } from "./projects.svelte";
-import { parseInput, parseToolUse, type RunningTool } from "../tools";
+import { parseInput, parseToolUse, summarize, type RunningTool } from "../tools";
 import { designUrl } from "../pipeline";
 import { forgetMemos } from "../memo";
 import { chimeWaiting } from "../sound";
@@ -43,6 +43,8 @@ export interface QueuedMessage {
   sending: boolean;
   /** O agente desta conta não lê mensagens no meio do turno. */
   waitsForEnd: boolean;
+  /** Esperando a resposta rápida, que responde sem interromper o turno. */
+  asking?: boolean;
 }
 
 /** Pedido de autorização do agente aguardando resposta. */
@@ -316,6 +318,55 @@ export async function sendNow(id: string, messageId: string): Promise<void> {
   }
 }
 
+/** O que o agente está fazendo agora, como a tela mostra, para a resposta rápida. */
+function progressOf(turn: Turn): string {
+  const now = Date.now();
+  const tool = (t: RunningTool, note: string) => {
+    const { label, target } = summarize(t.name, t.input);
+    return `- ${[label, target].filter(Boolean).join(": ")} (${note}${Math.round((now - t.startedAt) / 1000)}s)`;
+  };
+  const lines = [
+    ...(turn.status ? [`Situação: ${turn.status}`] : []),
+    ...turn.running.map((t) => tool(t, "rodando há ")),
+    ...turn.background.map((t) => tool(t, "em segundo plano há ")),
+  ];
+  const text = turn.text.trim();
+  if (text) lines.push(`Texto que está escrevendo: ${text.length > 800 ? `…${text.slice(-800)}` : text}`);
+  return lines.join("\n");
+}
+
+/** Responde na hora à mensagem mandada com o agente trabalhando, sem interromper o turno. Pedidos para
+ *  a tarefa também vão ao agente. Se a resposta rápida falhar, a mensagem segue o caminho de sempre. */
+export async function askAside(id: string, text: string): Promise<void> {
+  const turn = chat.turns[id];
+  const messageId = enqueue(id, text, [], []);
+  const item = chat.queued[id]?.find((m) => m.id === messageId);
+  if (!turn || !item) return sendNow(id, messageId);
+  item.asking = true;
+  let result: { forward: boolean; delivered: boolean } | null = null;
+  try {
+    result = await api.quickReply(id, messageId, text, progressOf(turn));
+  } catch {
+    result = null;
+  }
+  const current = chat.queued[id]?.find((m) => m.id === messageId);
+  if (current) current.asking = false;
+  if (!result) return sendNow(id, messageId);
+  // A resposta já está gravada. Pedido que o agente não recebeu (o turno acabou, ou o serviço não lê no
+  // meio do turno) fica na fila e vai depois, como uma mensagem normal (só então é gravado).
+  if (!result.forward || result.delivered) unqueue(id, messageId);
+  else if (current) current.waitsForEnd = true;
+  // Recarrega sem limpar o texto que o agente está escrevendo.
+  if (chat.activeId === id) {
+    const messages = await api.listMessages(id);
+    if (chat.activeId === id) chat.messages = messages;
+  }
+  // O turno acabou enquanto esta esperava, e `finish` não pulou a vez dela: puxa a fila agora, na ordem.
+  // Como em `finish`, turno que acabou em erro ou no limite das contas não puxa a fila.
+  const next = chat.queued[id]?.[0];
+  if (!chat.turns[id] && !chat.outcomes[id] && next && !next.asking) await sendNow(id, next.id);
+}
+
 /** Abre uma sessão de agente na pasta; a pasta vira (ou reutiliza) um projeto. */
 export async function startAgentSession(folder: string, model = DEFAULT_MODEL): Promise<void> {
   const created = await api.startFolderSession(folder, model);
@@ -435,7 +486,9 @@ async function finish(id: string, outcome: Outcome = null, continueQueue = true)
     if (url) openDesign(url);
   }
   await loadConversations();
-  const next = continueQueue && !outcome && !chat.turns[id] ? chat.queued[id]?.[0] : undefined;
+  // A primeira da fila esperando a resposta rápida segura a fila: ao terminar, ela puxa a próxima.
+  const first = chat.queued[id]?.[0];
+  const next = continueQueue && !outcome && !chat.turns[id] && !first?.asking ? first : undefined;
   if (next) {
     chat.queued[id] = chat.queued[id].slice(1);
     await deliver(id, next.text, next.attachments, imagesOnly(next.images));

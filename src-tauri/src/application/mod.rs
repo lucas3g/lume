@@ -13,6 +13,7 @@ pub mod pipeline_insights;
 pub mod pipeline;
 pub mod ports;
 pub mod projects;
+pub mod quick_reply;
 pub mod send_message;
 mod stall;
 pub mod store;
@@ -211,12 +212,15 @@ impl RunningTurns {
     }
 
     /// Entrega uma mensagem ao turno em andamento. O receptor diz se o motor a aceitou;
-    /// `None` quando não há turno nesta conversa.
-    pub fn inject(&self, conversation_id: &str, injection: Injection, record: (String, Option<String>)) -> Option<oneshot::Receiver<bool>> {
+    /// `None` quando não há turno nesta conversa. Sem `record`, a mensagem não é gravada quando o
+    /// agente a lê (ex.: a resposta rápida já a gravou).
+    pub fn inject(&self, conversation_id: &str, injection: Injection, record: Option<(String, Option<String>)>) -> Option<oneshot::Receiver<bool>> {
         let map = self.map();
         let turn = map.get(conversation_id)?;
         let (ack, accepted) = oneshot::channel();
-        turn.pending_users.lock().unwrap_or_else(|e| e.into_inner()).insert(injection.id.clone(), record);
+        if let Some(record) = record {
+            turn.pending_users.lock().unwrap_or_else(|e| e.into_inner()).insert(injection.id.clone(), record);
+        }
         turn.inject.send((injection, ack)).ok()?;
         Some(accepted)
     }

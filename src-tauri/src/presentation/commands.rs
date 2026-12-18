@@ -237,6 +237,8 @@ pub fn send_message(
 
 /// Prazo para o motor confirmar a entrega; motores que não leem mensagens no meio do turno não respondem.
 const INJECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+/// Resposta rápida que demora mais que isso desiste: a mensagem segue o caminho de sempre.
+const QUICK_REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
 
 /// Entrega a mensagem ao turno em andamento para o agente ler assim que puder.
 /// `false` quando não há turno ou o motor não aceita: a interface envia depois, ao fim do turno.
@@ -256,7 +258,7 @@ pub async fn inject_message(
         .map(|i| Attachment { name: i.name, kind: AttachmentKind::Image, media_type: i.media_type, data: i.data })
         .collect();
     let (injection, meta) = app.send_message.injection(&id, &text, &attachments, pasted)?;
-    let Some(accepted) = app.running.inject(&conversation_id, injection, (text, meta)) else {
+    let Some(accepted) = app.running.inject(&conversation_id, injection, Some((text, meta))) else {
         return Ok(false);
     };
     let accepted = matches!(tokio::time::timeout(INJECT_TIMEOUT, accepted).await, Ok(Ok(true)));
@@ -264,6 +266,33 @@ pub async fn inject_message(
         app.running.forget_injection(&conversation_id, &id);
     }
     Ok(accepted)
+}
+
+/// Resultado da resposta rápida: se a mensagem também foi ao agente e se ele a recebeu.
+#[derive(Serialize)]
+pub struct QuickReplyOutcome {
+    forward: bool,
+    delivered: bool,
+}
+
+/// Responde na hora a uma mensagem mandada com o agente trabalhando, sem interromper o turno. Quando a
+/// mensagem pede algo à tarefa, ela também é entregue ao agente (gravada aqui, não de novo quando ele a lê).
+/// Se o agente não a recebe, só a resposta é gravada: a mensagem vai depois, pela fila, e é gravada então.
+/// `now`: o que está rodando neste momento, como a interface mostra.
+#[tauri::command]
+pub async fn quick_reply(app: App<'_>, conversation_id: String, id: String, text: String, now: String) -> AppResult<QuickReplyOutcome> {
+    let aside = tokio::time::timeout(QUICK_REPLY_TIMEOUT, app.quick_reply.answer(&conversation_id, &text, &now))
+        .await
+        .map_err(|_| AppError("A resposta rápida demorou demais.".into()))??;
+    let delivered = aside.forward && {
+        let (injection, _) = app.send_message.injection(&id, text.trim(), &[], vec![])?;
+        match app.running.inject(&conversation_id, injection, None) {
+            Some(accepted) => matches!(tokio::time::timeout(INJECT_TIMEOUT, accepted).await, Ok(Ok(true))),
+            None => false,
+        }
+    };
+    app.quick_reply.record(&conversation_id, &text, &aside, !aside.forward || delivered)?;
+    Ok(QuickReplyOutcome { forward: aside.forward, delivered })
 }
 
 // ---- tarefas agendadas

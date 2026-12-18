@@ -74,6 +74,7 @@ pub fn run() {
             commands::copy_image,
             commands::read_image,
             commands::inject_message,
+            commands::quick_reply,
             commands::list_tasks,
             commands::save_task,
             commands::set_task_enabled,

@@ -149,8 +149,10 @@ impl PrepareTurn {
         while messages.last().is_some_and(|m| m.role == ROLE_NOTICE) {
             messages.pop();
         }
-        if messages.last().is_some_and(|m| m.role == ROLE_USER) {
-            messages.pop();
+        // Respostas rápidas gravadas no meio do turno ficam depois da pergunta: ela sai mesmo assim.
+        let aside = |m: &crate::domain::chat::Message| super::quick_reply::is_aside(m.meta.as_deref());
+        if let Some(i) = messages.iter().rposition(|m| m.role != ROLE_NOTICE && !aside(m)).filter(|&i| messages[i].role == ROLE_USER) {
+            messages.remove(i);
         }
         Ok(transcript_prompt(&messages))
     }

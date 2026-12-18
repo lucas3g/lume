@@ -44,7 +44,7 @@
   import { accounts, activeAccount } from "../state/accounts.svelte";
   import { agents } from "../state/agents.svelte";
   import { api, errorMessage } from "../api";
-  import { activeConversation, backgroundTool, openDesign, branchAt, cancel, cancelEdit, chat, decide, enqueue, forgetParked, regenerate, send, sendNow, setAgent, setEffort, setMode, setModel, startEdit, unqueue } from "../state/chat.svelte";
+  import { activeConversation, askAside, backgroundTool, openDesign, branchAt, cancel, cancelEdit, chat, decide, enqueue, forgetParked, regenerate, send, sendNow, setAgent, setEffort, setMode, setModel, startEdit, unqueue } from "../state/chat.svelte";
   import { NEW_CONVERSATION, readDraft, saveDraft } from "../state/drafts";
   import { projectName, projects } from "../state/projects.svelte";
   import { refreshStatus, togglePanel, workspace, type Panel } from "../state/workspace.svelte";
@@ -466,6 +466,13 @@
     // Claude Desktop. Serviços que só leem ao fim da resposta a deixam na fila até lá.
     if (turn && chat.activeId) {
       const id = chat.activeId;
+      // Só texto, com o agente trabalhando: resposta rápida na hora, sem interromper a tarefa.
+      if (!turn.waiting && !files.length && !pasted.length) {
+        draft = "";
+        saveDraft(draftKey, { text: "", attachments: [], pasted: [] });
+        await askAside(id, text);
+        return;
+      }
       const queuedId = enqueue(id, text, files, pasted);
       draft = "";
       attachments = [];
@@ -760,6 +767,10 @@
               {#if titles.length}
                 <div class="context" title={titles.join("\n")}>{contextLabel(titles.length)}</div>
               {/if}
+              {#if parseMeta(message).aside}
+                {@const question = parseMeta(message).question}
+                <div class="context" title={typeof question === "string" ? `Sobre: ${question}` : "Respondida na hora, enquanto a tarefa seguia"}>Resposta rápida</div>
+              {/if}
               <div class="markdown" {@attach callouts({ conversation: chat.activeId, message: message.id, content: message.content, onfill: fill })}>{@html renderMarkdown(message.content)}</div>
               <div class="msg-actions" class:shown={message.id === lastAssistantId && (!turn || turn.waiting)}>
                 <button type="button" onclick={() => copyText(message.content, message.id)}>{copiedId === message.id ? "Copiado" : "Copiar"}</button>
@@ -861,7 +872,9 @@
               {/if}{item.text}
             </div>
             <div class="queue-actions">
-              {#if item.sending}
+              {#if item.asking}
+                <span class="muted small">Respondendo sem interromper a tarefa…</span>
+              {:else if item.sending}
                 <span class="muted small">Entregue · o agente lê no próximo passo</span>
               {:else}
                 <span class="muted small">{queueNote(item.waitsForEnd)}</span>

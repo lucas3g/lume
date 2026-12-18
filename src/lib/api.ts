@@ -53,6 +53,9 @@ export const api = {
   /** Entrega a mensagem ao turno em andamento; `false` se o agente não puder lê-la agora. */
   injectMessage: (conversationId: string, id: string, text: string, attachments: string[], images: PastedImage[]) =>
     invoke<boolean>("inject_message", { conversationId, id, text, attachments, images }),
+  /** Resposta rápida, sem interromper o turno; `forward`: a mensagem também foi ao agente (`delivered`: ele a recebeu). */
+  quickReply: (conversationId: string, id: string, text: string, now: string) =>
+    invoke<{ forward: boolean; delivered: boolean }>("quick_reply", { conversationId, id, text, now }),
   cancelMessage: (conversationId: string) => invoke<void>("cancel_message", { conversationId }),
   /** Conversas paradas no limite de todas as contas, esperando uma voltar: id → quando a primeira volta. */
   listParked: () => invoke<Record<string, number | null>>("list_parked"),
