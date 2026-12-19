@@ -1,7 +1,9 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { renderMarkdown } from "../format";
-  import { statusLabel, type SubagentRun } from "../state/subagents.svelte";
+  import { statusLabel, subagentImages, type SubagentRun } from "../state/subagents.svelte";
+  import type { PastedImage } from "../types";
+  import ReadImages from "./ReadImages.svelte";
   import ToolRow from "./ToolRow.svelte";
 
   interface Props {
@@ -9,8 +11,10 @@
     /** Argumentos da chamada que criou o subagente, para quando o início não foi registrado. */
     fallback?: { description: string; prompt: string } | null;
     onclose: () => void;
+    /** Abre em tamanho grande uma imagem que o subagente leu. */
+    onimage?: (image: PastedImage) => void;
   }
-  let { run, fallback = null, onclose }: Props = $props();
+  let { run, fallback = null, onclose, onimage }: Props = $props();
 
   let scroller = $state<HTMLDivElement>();
   /** Segue o fim enquanto o usuário não rolar para cima. */
@@ -19,6 +23,7 @@
   const description = $derived(run?.description || fallback?.description || "Subagente");
   const prompt = $derived(run?.prompt || fallback?.prompt || "");
   const entries = $derived(run?.entries ?? []);
+  const images = $derived(run ? subagentImages(run) : []);
   const lastText = $derived(entries.findLast((e) => e.kind === "text"));
   // O resumo final costuma repetir a última fala; só aparece se trouxer algo novo.
   const showSummary = $derived(!!run?.summary && (lastText?.kind !== "text" || lastText.text.trim() !== run.summary.trim()));
@@ -29,7 +34,7 @@
   }
 
   $effect(() => {
-    void [entries.length, run?.activity, run?.status, entries.at(-1)];
+    void [entries.length, run?.activity, run?.status, entries.at(-1), images.length];
     if (follow) void tick().then(() => scroller?.scrollTo({ top: scroller.scrollHeight }));
   });
 </script>
@@ -67,6 +72,10 @@
         <ToolRow tool={entry} running={entry.output === null && run?.status === "running"} />
       {/if}
     {/each}
+
+    {#if images.length}
+      <ReadImages {images} onopen={onimage} />
+    {/if}
 
     {#if run?.status === "running"}
       <div class="working" aria-live="polite"><span class="pulse" aria-hidden="true"></span>{run.activity ?? "Trabalhando"}…</div>

@@ -1,7 +1,7 @@
 // Trabalho dos subagentes de cada conversa: o que cada um fez, passo a passo, ao vivo.
 
 import { api } from "../api";
-import { parseInput, summarize } from "../tools";
+import { IMAGE_FILE, parseInput, readImages, summarize, type ReadImage } from "../tools";
 import type { SubagentStep } from "../types";
 
 export type SubagentEntry =
@@ -24,6 +24,12 @@ export interface SubagentRun {
   activityIsLatest: boolean;
   summary: string;
   entries: SubagentEntry[];
+  /** Imagens lidas segundo o andamento ("Reading <arquivo>"), para quando as chamadas não chegam. */
+  progressImages: ReadImage[];
+  /** Último andamento recebido, mesmo depois de parar: o mesmo repetido não é uma leitura nova. */
+  lastProgress: string;
+  /** Andamentos de leitura de imagem contados, para cada leitura ter a sua chave. */
+  progressReads: number;
 }
 
 export const subagents = $state({
@@ -38,7 +44,7 @@ const buffered = new Map<string, { parent: string; step: SubagentStep }[]>();
 const loading = new Map<string, Promise<void>>();
 
 function newRun(id: string): SubagentRun {
-  return { id, description: "", agentType: "", prompt: "", background: false, status: "running", activity: null, activityIsLatest: false, summary: "", entries: [] };
+  return { id, description: "", agentType: "", prompt: "", background: false, status: "running", activity: null, activityIsLatest: false, summary: "", entries: [], progressImages: [], lastProgress: "", progressReads: 0 };
 }
 
 function finalStatus(status: string): SubagentStatus {
@@ -60,12 +66,20 @@ function fold(runs: Record<string, SubagentRun>, parent: string, step: SubagentS
       run.prompt = step.prompt;
       run.background = step.background;
       break;
-    case "progress":
+    case "progress": {
       if (run.status === "running") {
         run.activity = step.description;
         run.activityIsLatest = true;
       }
+      // Em segundo plano, o andamento é o único sinal da leitura que chega; só caminhos absolutos dão para abrir.
+      const path = step.description.match(/^Reading (.+)$/)?.[1];
+      if (step.description !== run.lastProgress && path && IMAGE_FILE.test(path) && /^(\/|[A-Za-z]:[\\/])/.test(path)) {
+        const key = `${run.id}:p${run.progressReads++}`;
+        run.progressImages = [...run.progressImages.filter((i) => i.path !== path), { key, path }];
+      }
+      run.lastProgress = step.description;
       break;
+    }
     case "text": {
       const last = run.entries.at(-1);
       if (last?.kind !== "text" || last.text !== step.text) run.entries.push({ kind: "text", text: step.text });
@@ -164,6 +178,16 @@ export function runsOf(conversationId: string | null): SubagentRun[] {
 /** Subagente criado pela chamada `parent` da conversa, se já se sabe dele. */
 export function runOf(conversationId: string | null, parent: string): SubagentRun | undefined {
   return conversationId ? subagents.byConversation[conversationId]?.[parent] : undefined;
+}
+
+/**
+ * Imagens que o subagente leu, uma por arquivo, na última leitura. Com as chamadas registradas, vêm
+ * delas (cada leitura com o id da chamada); sem elas (ex.: em segundo plano), do andamento.
+ */
+export function subagentImages(run: SubagentRun): ReadImage[] {
+  const tools = run.entries.filter((e) => e.kind === "tool");
+  if (!tools.length) return run.progressImages;
+  return readImages(tools.map((tool) => ({ key: tool.id, tool, running: null })));
 }
 
 /** Rótulo curto da situação, para a interface. */

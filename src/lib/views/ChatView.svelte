@@ -862,15 +862,26 @@
 
         {#each queued as item (item.id)}
           <div class="user-wrap queued" aria-label="Mensagem na fila">
+            {#if item.images.length}
+              <div class="sent-images" role="group" aria-label="Imagens na fila">
+                {#each item.images as image, index (index)}
+                  <button type="button" class="sent-image" title="Ampliar a imagem" aria-label={`Ampliar a imagem ${image.name}`} onclick={() => openImage({ image, messageId: 0, index })}>
+                    <img src={imageSrc(image)} alt={image.name} />
+                  </button>
+                {/each}
+              </div>
+            {/if}
+            {#if item.attachments.length || item.text}
             <div class="user">
-              {#if item.attachments.length || item.images.length}
+              {#if item.attachments.length}
                 <div class="files">
-                  {#each [...item.attachments.map(baseName), ...item.images.map((i) => i.name)] as name, i (i)}
+                  {#each item.attachments.map(baseName) as name, i (i)}
                     <span class="file">{name}</span>
                   {/each}
                 </div>
               {/if}{item.text}
             </div>
+            {/if}
             <div class="queue-actions">
               {#if item.asking}
                 <span class="muted small">Respondendo sem interromper a tarefa…</span>
@@ -1039,7 +1050,7 @@
 
   {#if openRunId}
     {#key openRunId}
-      <SubagentPanel run={openRun} fallback={openRunCall} onclose={closeSubagent} />
+      <SubagentPanel run={openRun} fallback={openRunCall} onclose={closeSubagent} onimage={(image) => openImage({ image, messageId: 0, index: 0 })} />
     {/key}
   {:else if openArtifact}
     <ArtifactPanel versions={openVersions} initial={openIndex} onclose={() => (openArtifact = null)} />
@@ -1113,6 +1124,7 @@
   .welcome h2 { font-family: var(--display); font-size: 26px; font-weight: 600; letter-spacing: -0.02em; }
 
   .queued .user { opacity: 0.6; border-style: dashed; }
+  .queued .sent-image { opacity: 0.6; border-style: dashed; }
   .queue-actions { display: flex; align-items: center; gap: 6px; }
   .user-wrap { align-self: flex-end; max-width: 520px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
   .user { padding: 10px 14px; border: 1px solid var(--border); border-radius: 14px 14px 4px 14px; background: var(--bubble); white-space: pre-wrap; overflow-wrap: anywhere; }

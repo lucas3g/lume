@@ -309,7 +309,7 @@ export function pullRequests(items: ToolItem[]): PullRequest[] {
   return [...prs.values()];
 }
 
-const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
+export const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
 
 /** Imagem que o agente leu do disco; `key` identifica a leitura (o arquivo pode ser regravado depois). */
 export interface ReadImage {
