@@ -518,21 +518,41 @@ function subagentStatus(current: string | null, delta: string): string {
   return SUBAGENT_PREFIX + (text.length > SUBAGENT_MAX ? "…" + text.slice(-SUBAGENT_MAX) : text);
 }
 
-/** O texto em andamento foi gravado: some do turno e passa a vir da lista de mensagens. */
-function takeRecorded(id: string): void {
+/** Quanto do texto em andamento de cada conversa já foi gravado e só espera a lista de mensagens chegar. */
+const recordedText = new Map<string, { turn: Turn; length: number }>();
+
+/**
+ * O texto em andamento foi gravado: some do turno e passa a vir da lista de mensagens. Ele (e o que
+ * `then` tirar da tela) só sai quando a lista chega: sair antes encolhia a conversa por um instante e
+ * a rolagem subia.
+ */
+function takeRecorded(id: string, then?: () => void): void {
   const turn = chat.turns[id];
-  if (turn) turn.text = "";
   // Fora da conversa aberta, só busca para tirar das que rodam as ferramentas já gravadas.
-  if (chat.activeId !== id && !turn?.running.length) return;
+  if (chat.activeId !== id && !turn?.running.length) {
+    if (turn) turn.text = "";
+    recordedText.delete(id);
+    then?.();
+    return;
+  }
+  if (turn) recordedText.set(id, { turn, length: turn.text.length });
+  const settle = () => {
+    // O texto que chegou depois do pedido continua na tela; um turno que já acabou (ou outro) não é cortado.
+    const cut = recordedText.get(id);
+    recordedText.delete(id);
+    if (cut && chat.turns[id] === cut.turn) cut.turn.text = cut.turn.text.slice(cut.length);
+    then?.();
+  };
   void api.listMessages(id).then((messages) => {
     // A resposta de uma conversa que o usuário já deixou não substitui a aberta.
     if (chat.activeId === id) chat.messages = messages;
+    settle();
     const live = chat.turns[id];
     if (live?.running.length) {
       const recorded = new Set(messages.filter((m) => m.role === "tool").map((m) => parseToolUse(m.content)?.id));
       live.running = live.running.filter((r) => !recorded.has(r.id));
     }
-  });
+  }, settle);
 }
 
 /** Aplica ao estado um evento vindo do núcleo. */
@@ -609,8 +629,7 @@ export function handleChatEvent(event: ChatEvent): void {
       break;
     case "injected":
       // O agente leu a mensagem: ela sai da fila e passa a vir da lista de mensagens.
-      chat.queued[id] = (chat.queued[id] ?? []).filter((m) => m.id !== event.id);
-      takeRecorded(id);
+      takeRecorded(id, () => (chat.queued[id] = (chat.queued[id] ?? []).filter((m) => m.id !== event.id)));
       break;
     case "permission": {
       const request = { requestId: event.request_id, tool: event.tool, input: event.input };
@@ -639,6 +658,7 @@ export function handleChatEvent(event: ChatEvent): void {
       // autorização dela não valem mais (o processo que esperava a resposta acabou).
       delete chat.permissions[id];
       delete chat.permissionQueue[id];
+      recordedText.delete(id);
       if (turn) {
         turn.text = "";
         turn.status = null;

@@ -605,13 +605,20 @@
   let pinned = true;
   let lastTop = 0;
   const toBottom = () => scroller?.scrollTo({ top: scroller.scrollHeight });
-  // Só rolar para cima solta o fim. Um evento de rolagem atrasado, chegando depois de um bloco alto
-  // (como o cartão de permissão), via a conversa "longe do fim" e parava de acompanhar.
+  // Só você rolando para cima (roda, teclado, barra, minimapa) solta o fim. A rolagem também sobe
+  // sozinha quando a conversa encolhe por um instante (um trecho trocado pela versão gravada), e o
+  // evento atrasado, chegando depois de ela crescer de novo, a via "longe do fim" e parava de acompanhar.
+  let touchedAt = 0;
+  let holding = false;
+  const touched = () => (touchedAt = performance.now());
+  /** Teclas que sobem a conversa (digitar num campo dela não conta). */
+  const UP_KEYS = new Set(["ArrowUp", "PageUp", "Home"]);
   const onScroll = () => {
     if (!scroller) return;
     const top = scroller.scrollTop;
+    const byYou = holding || performance.now() - touchedAt < 400;
     if (scroller.scrollHeight - top - scroller.clientHeight < 48) pinned = true;
-    else if (top < lastTop) pinned = false;
+    else if (top < lastTop && byYou) pinned = false;
     lastTop = top;
   };
   $effect(() => {
@@ -641,6 +648,9 @@
     void tick().then(() => pinned && toBottom());
   });
 </script>
+
+<!-- Arrastar a barra de rolagem termina fora dela. -->
+<svelte:window onpointerup={() => { if (holding) { holding = false; touched(); } }} onpointercancel={() => (holding = false)} />
 
 <div class="split">
   <main>
@@ -692,7 +702,8 @@
       </section>
     {/if}
 
-    <div class="stage" class:below={workspace.openFile !== null}>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="stage" class:below={workspace.openFile !== null} onwheel={touched} onkeydown={(e) => UP_KEYS.has(e.key) && touched()} onpointerdown={() => { holding = true; touched(); }}>
     <div class="scroll" bind:this={scroller} onscroll={onScroll}>
       <div class="thread" bind:this={threadEl}>
         {#if recap}
