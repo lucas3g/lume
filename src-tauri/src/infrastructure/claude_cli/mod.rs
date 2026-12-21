@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod connectors;
 pub mod credentials;
 pub mod engine;
+pub mod models;
 pub mod plugins;
 pub mod stream;
 pub mod usage;

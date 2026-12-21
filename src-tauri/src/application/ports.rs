@@ -3,7 +3,7 @@
 
 use super::{AppResult, ChatEvent, TurnControl};
 use crate::domain::{
-    account::{Account, Identity, Provider, UsageLimit},
+    account::{Account, Identity, ModelOption, Provider, UsageLimit},
     chat::{Attachment, Conversation, Message, RateInfo, Switch, TokenUsage, TurnEnd, TurnEvent, TurnRequest},
     extension::{AccountConnector, Agent, Connector, Skill, SkillRules},
     mcp::McpServer,
@@ -344,11 +344,11 @@ pub trait ChatEngine: Send + Sync {
     ) -> TurnEnd;
 }
 
-/// Modelos que o CLI de um serviço aceita; vazio quando o serviço não lista (o Claude:
-/// a interface já conhece os apelidos e versões).
+/// Modelos que o CLI de um serviço aceita. `config_dir` é o perfil da conta consultada:
+/// sem login, o Claude Code informa só os apelidos.
 #[async_trait]
 pub trait ModelCatalog: Send + Sync {
-    async fn models(&self, provider: Provider) -> AppResult<Vec<String>>;
+    async fn models(&self, provider: Provider, config_dir: Option<&str>) -> AppResult<Vec<ModelOption>>;
 }
 
 /// Consulta o uso atual de uma conta junto ao provedor, sem uma conversa.

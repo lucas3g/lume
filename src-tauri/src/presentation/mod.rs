@@ -259,6 +259,7 @@ impl Container {
                 agents: store.clone(),
                 settings: store.clone(),
                 catalog: Arc::new(crate::infrastructure::model_catalog::CliModels),
+                accounts: store.clone(),
                 projects: store.clone(),
                 conversations: store.clone(),
                 vcs: vcs.clone(),

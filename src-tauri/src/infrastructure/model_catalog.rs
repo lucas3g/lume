@@ -1,9 +1,8 @@
-//! Modelos que os CLIs do ChatGPT (Codex) e do Gemini (Antigravity) dizem aceitar.
-//! A lista do Claude fica com a interface, que já a usa no seletor das conversas.
+//! Modelos que os CLIs do Claude (Claude Code), do ChatGPT (Codex) e do Gemini (Antigravity) dizem aceitar.
 
-use super::{antigravity_cli, codex_cli, providers::cli_command};
+use super::{antigravity_cli, claude_cli, codex_cli, providers::cli_command};
 use crate::application::{ports::ModelCatalog, AppError, AppResult};
-use crate::domain::account::Provider;
+use crate::domain::account::{ModelOption, Provider};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::{path::Path, process::Stdio, time::Duration};
@@ -14,21 +13,26 @@ pub struct CliModels;
 
 #[async_trait]
 impl ModelCatalog for CliModels {
-    async fn models(&self, provider: Provider) -> AppResult<Vec<String>> {
+    async fn models(&self, provider: Provider, config_dir: Option<&str>) -> AppResult<Vec<ModelOption>> {
         match provider {
-            Provider::Claude => Ok(vec![]),
+            Provider::Claude => claude_cli::models::list(config_dir).await,
             // Comando de diagnóstico do Codex: imprime o catálogo de modelos em JSON.
             Provider::ChatGpt => {
                 let cli = codex_cli::find_cli().ok_or_else(|| AppError("O Codex não está instalado neste computador.".into()))?;
                 let out = run(&cli, &["debug", "models"]).await?;
-                Ok(parse_codex(&out))
+                Ok(plain(parse_codex(&out)))
             }
             Provider::Gemini => {
                 let cli = antigravity_cli::find_cli().ok_or_else(|| AppError("O Antigravity (agy) não está instalado neste computador.".into()))?;
-                Ok(parse_lines(&run(&cli, &["models"]).await?))
+                Ok(plain(parse_lines(&run(&cli, &["models"]).await?)))
             }
         }
     }
+}
+
+/// Serviços que só informam o identificador: ele também é o nome.
+fn plain(ids: Vec<String>) -> Vec<ModelOption> {
+    ids.into_iter().map(|id| ModelOption { label: id.clone(), id, older: false }).collect()
 }
 
 async fn run(cli: &Path, args: &[&str]) -> AppResult<String> {

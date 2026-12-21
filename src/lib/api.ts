@@ -5,7 +5,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { CodeScope } from "./state/logins.svelte";
 import type {
   Account, AccountConnector, Agent, ConnectorsElsewhere, JiraBoards, JiraIssueList, JiraTaskBrief, SubagentStep, AgentDraft, ChatEvent, Connector, Conversation, FileEntry, FileView, FlagKey, Flags, HistSession, HistoryStatus,
-  Delivery, GitInfo, MemoryFile, Message, MessageHit, PipelineConfig, PipelineDetail, PipelineMetrics, PipelineRun, PipelineStatus, ReviewPick, TierModels, PastedImage, BotLook, OfficeLooks, PluginListing, Project, ProjectFile, Provider, ProviderInfo, Task, TaskForm, ServerListing, ServerPage, Skill, Switch, UsageLimit, UsageReport, WorkspaceStatus,
+  Delivery, GitInfo, MemoryFile, Message, MessageHit, ModelOption, PipelineConfig, PipelineDetail, PipelineMetrics, PipelineRun, PipelineStatus, ReviewPick, TierModels, PastedImage, BotLook, OfficeLooks, PluginListing, Project, ProjectFile, Provider, ProviderInfo, Task, TaskForm, ServerListing, ServerPage, Skill, Switch, UsageLimit, UsageReport, WorkspaceStatus,
 } from "./types";
 
 /** Os comandos devolvem o erro como texto pronto para exibir. */
@@ -115,7 +115,7 @@ export const api = {
     invoke<PipelineConfig>("save_pipeline_config", { projectId, config }),
   pipelineDefaultTemplate: () => invoke<string | null>("pipeline_default_template"),
   savePipelineDefaultTemplate: (template: string | null) => invoke<string | null>("save_pipeline_default_template", { template }),
-  cliModels: (provider: Provider) => invoke<string[]>("cli_models", { provider }),
+  cliModels: (provider: Provider) => invoke<ModelOption[]>("cli_models", { provider }),
   pipelineModels: () => invoke<TierModels>("pipeline_models"),
   savePipelineModels: (models: TierModels) => invoke<TierModels>("save_pipeline_models", { models }),
   officeLooks: () => invoke<OfficeLooks>("office_looks"),

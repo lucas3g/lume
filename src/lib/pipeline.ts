@@ -1,7 +1,8 @@
 // Como apresentar a esteira de bots: estações, estados, rótulos e o log de cada etapa.
 
 import { isRecommended, optionText, parseToolUse, summarize } from "./tools";
-import { modelLabel, type Delivery } from "./types";
+import { modelLabel } from "./state/models.svelte";
+import type { Delivery } from "./types";
 import type { Message, PipelineDetail, Provider, Tier, TierModels, PipelineRole, PipelineStatus, Question, ReviewFinding, ReviewPick, StageRun, TokenUsage } from "./types";
 
 export interface Station {

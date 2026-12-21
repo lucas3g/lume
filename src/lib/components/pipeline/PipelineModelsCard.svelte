@@ -4,13 +4,13 @@
   import { SERVICE, TIERS } from "../../pipeline";
   import { setTierModels } from "../../pipeline-cards.svelte";
   import { accounts } from "../../state/accounts.svelte";
-  import { MODELS, MORE_MODELS, type Provider, type Tier, type TierModels } from "../../types";
+  import { loadModels, modelOptions } from "../../state/models.svelte";
+  import type { ModelOption, Provider, Tier, TierModels } from "../../types";
 
-  const CLAUDE = [...MODELS, ...MORE_MODELS].map((m) => ({ id: m.id as string, label: m.label as string }));
   let models = $state<TierModels>({ claude: {}, chatgpt: {}, gemini: {} });
   let error = $state<string | null>(null);
-  /** Modelos que o CLI de cada serviço listou; `null` enquanto carrega. */
-  let listed = $state<Record<Provider, { id: string; label: string }[] | null>>({ claude: CLAUDE, chatgpt: null, gemini: null });
+  /** Modelos que o CLI de cada serviço listou; `null` enquanto carrega. Os do Claude vêm de `modelOptions`. */
+  let listed = $state<Record<Provider, ModelOption[] | null>>({ claude: [], chatgpt: null, gemini: null });
   let listError = $state<Partial<Record<Provider, string>>>({});
 
   const SERVICES = (["claude", "chatgpt", "gemini"] as const).map((provider) => ({ provider: provider as Provider, ...SERVICE[provider] }));
@@ -20,6 +20,7 @@
   const visible = $derived(SERVICES.filter((s) => s.provider === "claude" || accounts.list.some((a) => a.provider === s.provider)));
 
   onMount(() => {
+    void loadModels();
     void api.pipelineModels().then((m) => (models = m), (e) => (error = errorMessage(e)));
   });
 
@@ -33,7 +34,7 @@
       const provider = s.provider;
       requested.add(provider);
       api.cliModels(provider).then(
-        (ids) => (listed[provider] = ids.map((id) => ({ id, label: id }))),
+        (list) => (listed[provider] = list),
         (e) => {
           listError[provider] = errorMessage(e);
           listed[provider] = [];
@@ -44,8 +45,9 @@
 
   /** Opções do nível: as listadas e, se o salvo não estiver entre elas, o salvo. */
   function options(provider: Provider, tier: Tier) {
-    const list = listed[provider] ?? [];
     const current = models[provider][tier];
+    if (provider === "claude") return modelOptions(current);
+    const list = listed[provider] ?? [];
     return current && !list.some((m) => m.id === current) ? [...list, { id: current, label: `${current} (salvo)` }] : list;
   }
 

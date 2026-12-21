@@ -140,15 +140,25 @@ export type ChatEvent = { conversation_id: string } & (
   | { kind: "error"; message: string }
 );
 
-/** Modelos atuais, pelos apelidos que o Claude Code resolve para a versão mais recente. */
+/** Modelo que o CLI de um serviço aceita; `older` = versão anterior, em "Mais modelos". */
+export interface ModelOption {
+  id: string;
+  label: string;
+  older: boolean;
+}
+
+/** Reserva até o Claude Code informar os modelos dele (`state/models.svelte.ts`): os atuais, pelos
+ *  apelidos que ele resolve para a versão mais recente. */
 export const MODELS = [
-  { id: "opus", label: "Opus 5.5" },
-  { id: "sonnet", label: "Sonnet 5.5" },
+  { id: "opus", label: "Opus 5.6" },
+  { id: "sonnet", label: "Sonnet 5.6" },
   { id: "fable", label: "Fable 5.2" },
   { id: "haiku", label: "Haiku 5.5" },
 ] as const;
 
 export const MORE_MODELS = [
+  { id: "claude-opus-5-5", label: "Opus 5.5" },
+  { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
   { id: "claude-fable-5-1", label: "Fable 5.1" },
   { id: "claude-haiku-4-5", label: "Haiku 4.5" },
   { id: "claude-sonnet-5", label: "Sonnet 5" },
@@ -161,10 +171,6 @@ export const MORE_MODELS = [
 ] as const;
 
 export const DEFAULT_MODEL = "opus";
-
-export function modelLabel(id: string): string {
-  return [...MODELS, ...MORE_MODELS].find((m) => m.id === id)?.label ?? id;
-}
 
 /** Níveis de esforço de raciocínio, do menor para o maior. */
 export const EFFORTS: { id: string; label: string; note?: string; warn?: boolean }[] = [

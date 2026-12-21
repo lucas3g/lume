@@ -1,6 +1,7 @@
 <script lang="ts">
   import { dismissable } from "../../actions";
-  import { EFFORTS, MODELS, MORE_MODELS, PROVIDER_CLI, PROVIDER_LABEL, modelLabel, type Provider } from "../../types";
+  import { loadModels, modelLabel, models } from "../../state/models.svelte";
+  import { EFFORTS, PROVIDER_CLI, PROVIDER_LABEL, type Provider } from "../../types";
 
   interface Props {
     model: string;
@@ -22,6 +23,11 @@
 
   const effortLabel = $derived(EFFORTS.find((e) => e.id === effort)?.label ?? "Médio");
 
+  function show() {
+    open = true;
+    void loadModels();
+  }
+
   function close() {
     open = false;
     submenu = null;
@@ -39,7 +45,7 @@
 </script>
 
 <div class="anchor" use:dismissable={close}>
-  <button type="button" class="trigger" class:on={open} aria-haspopup="menu" aria-expanded={open} onclick={() => (open ? close() : (open = true))}>
+  <button type="button" class="trigger" class:on={open} aria-haspopup="menu" aria-expanded={open} onclick={() => (open ? close() : show())}>
     <span>{foreign ? `Padrão do ${PROVIDER_CLI[provider]}` : modelLabel(model)}</span>
     <span class="muted">{effortLabel}</span>
   </button>
@@ -60,7 +66,7 @@
         </div>
       {:else if submenu === "more"}
         <div class="menu side" role="menu" aria-label="Mais modelos">
-          {#each MORE_MODELS as m (m.id)}
+          {#each models.more as m (m.id)}
             <button type="button" role="menuitemradio" aria-checked={model === m.id} class="item" disabled={locked} onclick={() => pickModel(m.id)}>
               <span>{m.label}</span>
               <span class="grow"></span>
@@ -73,7 +79,7 @@
       <div class="menu" role="menu" aria-label="Modelo">
         {#if foreign}<p class="hint">A conta da vez é do {PROVIDER_LABEL[provider]}: a resposta sai do modelo configurado no {PROVIDER_CLI[provider]}. A escolha abaixo vale quando uma conta do Claude atender.</p>{/if}
         {#if locked}<p class="hint">O modelo é definido pelo agente desta conversa.</p>{/if}
-        {#each MODELS as m (m.id)}
+        {#each models.main as m (m.id)}
           <button type="button" role="menuitemradio" aria-checked={model === m.id} class="item" disabled={locked} onclick={() => pickModel(m.id)}>
             <span>{m.label}</span>
             <span class="grow"></span>

@@ -13,7 +13,7 @@ use crate::application::{
 };
 use crate::domain::{
     office::{BotLook, OfficeLooks},
-    account::{Account, Provider, ProviderInfo, UsageLimit},
+    account::{Account, ModelOption, Provider, ProviderInfo, UsageLimit},
     chat::{needs_user, Attachment, AttachmentKind, Conversation, Message, PermissionDecision, Switch},
     extension::{AccountConnector, Agent, AgentDraft, Connector},
     jira::{JiraBoards, JiraIssueList, JiraTaskBrief},
@@ -814,9 +814,9 @@ pub fn pipeline_models(app: App<'_>) -> TierModels {
     app.pipelines.models()
 }
 
-/// Modelos que o CLI do serviço aceita (Codex e Antigravity); vazio para o Claude.
+/// Modelos que o CLI do serviço aceita.
 #[tauri::command]
-pub async fn cli_models(app: App<'_>, provider: Provider) -> AppResult<Vec<String>> {
+pub async fn cli_models(app: App<'_>, provider: Provider) -> AppResult<Vec<ModelOption>> {
     app.pipelines.cli_models(provider).await
 }
 

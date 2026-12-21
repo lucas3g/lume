@@ -80,6 +80,15 @@ pub struct Account {
     pub login_expires_at: Option<i64>,
 }
 
+/// Modelo que o CLI de um serviço aceita.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ModelOption {
+    pub id: String,
+    pub label: String,
+    /// Versão anterior: fica em "Mais modelos".
+    pub older: bool,
+}
+
 /// Um limite de uso da conta como o provedor o apresenta: sessão, semana ou semana de um modelo.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct UsageLimit {

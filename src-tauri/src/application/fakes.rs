@@ -16,7 +16,7 @@ use crate::domain::{
 };
 use crate::infrastructure::{skills::SqliteSkills, sqlite::SqliteStore};
 use async_trait::async_trait;
-use crate::domain::account::Provider;
+use crate::domain::account::{ModelOption, Provider};
 use std::sync::{Arc, Mutex};
 
 pub struct World {
@@ -600,15 +600,12 @@ impl IconSource for FakeIcons {
     }
 }
 
-/// Catálogo de modelos fixo: um modelo por serviço que lista.
+/// Catálogo de modelos fixo: um modelo por serviço, com o perfil consultado no nome.
 pub struct FakeCatalog;
 
 #[async_trait]
 impl ModelCatalog for FakeCatalog {
-    async fn models(&self, provider: Provider) -> AppResult<Vec<String>> {
-        Ok(match provider {
-            Provider::Claude => vec![],
-            other => vec![format!("{}-modelo", other.as_str())],
-        })
+    async fn models(&self, provider: Provider, config_dir: Option<&str>) -> AppResult<Vec<ModelOption>> {
+        Ok(vec![ModelOption { id: format!("{}-modelo", provider.as_str()), label: config_dir.unwrap_or("computador").into(), older: false }])
     }
 }

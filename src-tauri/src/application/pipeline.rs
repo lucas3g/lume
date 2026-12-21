@@ -5,7 +5,7 @@ use super::{
     parked::ParkedTurns,
     projects::free_worktree,
     ports::{
-        AgentRepository, Clock, ConversationRepository, EventSink, IdGenerator, ModelCatalog, PipelineRepository, ProjectRepository, Settings,
+        AccountRepository, AgentRepository, Clock, ConversationRepository, EventSink, IdGenerator, ModelCatalog, PipelineRepository, ProjectRepository, Settings,
         StageRunner, VersionControl,
     },
     send_message::make_title,
@@ -15,7 +15,7 @@ use crate::domain::ci::{ci_feedback, job_id, verdict, CiStatus, CiWatch, Verdict
 use crate::domain::mcp::server_rule;
 use crate::domain::permission::AUTO_APPROVE_PREFIX;
 use crate::domain::{
-    account::Provider,
+    account::{ModelOption, Provider},
     chat::{Attachment, Message, TokenUsage, ARTIFACTS_PREFIX, ARTIFACT_TOOL, KIND_AGENT, NO_ACCOUNT_CONNECTORS_PREFIX, PIPELINE_STAGE_PREFIX, ROLE_ASSISTANT, ROLE_USER},
     pipeline::{
         branch_slug, clip_diff, created_task, is_generated, jira_site, task_ref, task_url, context_for, finished_status, hit_round_limit, starts_task, next_step, normalize_jira_key, implementer_round, rounds, session_to_continue, spent_seconds, stage_prompt, uses_jira,
@@ -62,6 +62,7 @@ pub struct ManagePipelines {
     pub agents: Arc<dyn AgentRepository>,
     pub settings: Arc<dyn Settings>,
     pub catalog: Arc<dyn ModelCatalog>,
+    pub accounts: Arc<dyn AccountRepository>,
     pub projects: Arc<dyn ProjectRepository>,
     pub conversations: Arc<dyn ConversationRepository>,
     pub vcs: Arc<dyn VersionControl>,
@@ -261,8 +262,9 @@ impl ManagePipelines {
     }
 
     /// Modelos que o CLI do serviço aceita, para escolher em uma lista.
-    pub async fn cli_models(&self, provider: Provider) -> AppResult<Vec<String>> {
-        self.catalog.models(provider).await
+    pub async fn cli_models(&self, provider: Provider) -> AppResult<Vec<ModelOption>> {
+        let account = self.accounts.all()?.into_iter().find(|a| a.provider == provider && a.enabled && a.auth_ok);
+        self.catalog.models(provider, account.and_then(|a| a.config_dir).as_deref()).await
     }
 
     pub fn save_models(&self, models: TierModels) -> AppResult<TierModels> {
@@ -1461,6 +1463,7 @@ mod tests {
             agents: world.store.clone(),
             settings: world.store.clone(),
             catalog: Arc::new(FakeCatalog),
+            accounts: world.store.clone(),
             projects: world.store.clone(),
             conversations: world.store.clone(),
             vcs: vcs.clone(),
@@ -1473,6 +1476,20 @@ mod tests {
             parked: Arc::new(ParkedTurns::new(world.store.clone())),
         };
         (world, uc, vcs)
+    }
+
+    #[tokio::test]
+    async fn models_are_listed_with_the_profile_of_a_logged_in_account_of_the_service() {
+        use crate::domain::account::Identity;
+        let (world, uc, _) = setup(true);
+        let label = |models: Vec<ModelOption>| models[0].label.clone();
+        assert_eq!(label(uc.cli_models(Provider::Claude).await.unwrap()), "computador", "sem conta, o login do computador");
+
+        for (id, provider) in [("fora", Provider::Claude), ("gpt", Provider::ChatGpt), ("ok", Provider::Claude)] {
+            AccountRepository::insert(&*world.store, id, id, provider, &Identity::default(), Some(&format!("/contas/{id}"))).unwrap();
+            world.store.set_auth(id, id != "fora").unwrap();
+        }
+        assert_eq!(label(uc.cli_models(Provider::Claude).await.unwrap()), "/contas/ok");
     }
 
     #[test]

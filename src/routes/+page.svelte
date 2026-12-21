@@ -21,6 +21,7 @@
   import PipelinesView from "$lib/views/PipelinesView.svelte";
   import SettingsView from "$lib/views/SettingsView.svelte";
   import UsageView from "$lib/views/UsageView.svelte";
+  import { loadModels } from "$lib/state/models.svelte";
   import { loadUiPrefs } from "$lib/state/ui.svelte";
   import { handlePipelineChanged, isStageConversation, loadPipelines, loadStageMessages } from "$lib/state/pipelines.svelte";
   import type { ChatEvent } from "$lib/types";
@@ -43,6 +44,7 @@
     void loadPipelines();
     void loadParked();
     void loadUiPrefs();
+    void loadModels();
     // O que as etapas da esteira gravam aparece no log da tela de acompanhamento.
     const STAGE_REFRESH = new Set<ChatEvent["kind"]>(["step", "done", "waiting", "notice", "error", "exhausted", "cancelled"]);
     const onChat = (event: ChatEvent) => {

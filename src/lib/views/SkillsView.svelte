@@ -4,7 +4,8 @@
   import SkillStore from "../components/store/SkillStore.svelte";
   import Toggle from "../components/Toggle.svelte";
   import { agents, loadAgents } from "../state/agents.svelte";
-  import { MODELS, MORE_MODELS, SCOPE_ALL, modelLabel, type Agent, type Skill } from "../types";
+  import { modelLabel, modelOptions } from "../state/models.svelte";
+  import { SCOPE_ALL, type Agent, type Skill } from "../types";
 
   let tab = $state<"installed" | "store">("installed");
   let scope = $state<string>(SCOPE_ALL);
@@ -149,7 +150,7 @@
             <label>Modelo
               <select class="input" bind:value={form.model}>
                 <option value="">O da conversa</option>
-                {#each [...MODELS, ...MORE_MODELS] as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
+                {#each modelOptions(form.model) as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
               </select>
             </label>
             <div class="row">
