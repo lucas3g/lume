@@ -9,6 +9,8 @@ use std::{process::Stdio, time::Duration};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// Tempo para o CLI encerrar sozinho depois da resposta.
+const EXIT_TIMEOUT: Duration = Duration::from_secs(15);
 const INITIALIZE: &str = r#"{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}"#;
 
 pub async fn list(config_dir: Option<&str>) -> AppResult<Vec<ModelOption>> {
@@ -35,7 +37,14 @@ pub async fn list(config_dir: Option<&str>) -> AppResult<Vec<ModelOption>> {
         None
     };
     let found = tokio::time::timeout(TIMEOUT, read).await;
-    let _ = child.kill().await;
+    // Sem mais entrada, o CLI encerra sozinho. Ele responde com o que tem em cache e o renova em
+    // segundo plano: encerrado à força aqui, seguiria informando os modelos antigos.
+    drop(stdin);
+    tokio::spawn(async move {
+        if tokio::time::timeout(EXIT_TIMEOUT, child.wait()).await.is_err() {
+            let _ = child.kill().await;
+        }
+    });
     match found {
         Ok(Some(models)) => Ok(models),
         Ok(None) => Err(AppError("O Claude Code não informou os modelos.".into())),

@@ -7,23 +7,18 @@ type Model = { id: string; label: string };
 
 export const models = $state<{ main: Model[]; more: Model[] }>({ main: [...MODELS], more: [...MORE_MODELS] });
 
-/** O Claude Code se atualiza com o Lume aberto: a lista é pedida de novo depois deste tempo. */
-const REFRESH_MS = 60 * 60 * 1000;
-let loadedAt = 0;
-
-/** Pede a lista ao Claude Code, no máximo uma vez por hora; se falhar, fica a que já estava. */
+/** Pede a lista ao Claude Code, ao abrir o Lume e a cada abertura do seletor (ele se atualiza com
+ *  o Lume aberto, e a primeira resposta pode vir de um cache antigo); se falhar, fica a que já estava. */
 export async function loadModels(): Promise<void> {
-  if (Date.now() - loadedAt < REFRESH_MS) return;
-  loadedAt = Date.now();
   try {
     const listed = await api.cliModels("claude");
     const more = listed.filter((m) => m.older);
     // Sem conta conectada vêm só os apelidos, sem as versões: a reserva informa mais.
-    if (!more.length) throw new Error("lista incompleta");
+    if (!more.length) return;
     models.main = listed.filter((m) => !m.older);
     models.more = more;
   } catch {
-    loadedAt = 0;
+    // Fica a lista que já estava.
   }
 }
 
