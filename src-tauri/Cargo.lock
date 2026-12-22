@@ -2364,7 +2364,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lume"
-version = "1.0.44"
+version = "1.0.45"
 dependencies = [
  "arboard",
  "async-trait",
