@@ -46,8 +46,30 @@ export function fileNameFor(artifact: Artifact): string {
   return `${base || "artifact"}.${artifact.kind}`;
 }
 
+/** Tipo da mensagem com que a prévia pede para abrir um link. */
+export const PREVIEW_LINK = "lume:open-link";
+
+// A prévia é isolada e não alcança o app: o clique num link vira um pedido ao painel, que abre no navegador.
+// Na captura, para valer mesmo se a página parar a propagação do clique; o pedido espera o fim do clique
+// para respeitar a página que o cancelou (`preventDefault`).
+const LINK_SCRIPT = `<script>
+for (const type of ["click", "auxclick"]) addEventListener(type, (e) => {
+  const a = e.button < 2 && e.target.closest?.("a, area");
+  const href = a && (a.getAttribute("href") ?? a.getAttribute("xlink:href"))?.trim();
+  if (!a || href == null || /^(#|javascript:)/i.test(href)) return;
+  let canceled = e.defaultPrevented;
+  e.preventDefault();
+  e.preventDefault = () => { canceled = true; };
+  setTimeout(() => {
+    if (!canceled && URL.canParse(href, document.baseURI)) parent.postMessage({ type: "${PREVIEW_LINK}", url: new URL(href, document.baseURI).href }, "*");
+  });
+}, true);
+// O "Abrir link" do menu do sistema carregaria a página dentro da prévia.
+addEventListener("contextmenu", (e) => { if (e.target.closest?.("a, area")) e.preventDefault(); }, true);
+<\/script>`;
+
 /** Documento exibido na prévia isolada. */
 export function previewDocument(artifact: Artifact): string {
-  if (artifact.kind === "html") return artifact.code;
-  return `<!doctype html><meta charset="utf-8"><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#fff">${artifact.code}</body>`;
+  if (artifact.kind === "html") return artifact.code + LINK_SCRIPT;
+  return `<!doctype html><meta charset="utf-8"><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#fff">${artifact.code}${LINK_SCRIPT}</body>`;
 }

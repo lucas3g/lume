@@ -1,5 +1,6 @@
 // Estado das conversas: lista, mensagens da conversa aberta e respostas em andamento.
 
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorMessage } from "../api";
 import { DEFAULT_MODEL, type ChatEvent, type Conversation, type Message, type PastedImage } from "../types";
 import { loadProjects } from "./projects.svelte";
@@ -452,10 +453,10 @@ export function backgroundTool(toolId: string): void {
   void api.backgroundTool(id, toolId).then((sent) => sent || undo(), undo);
 }
 
-/** Abre o artifact na janela do Claude Design; se não der, avisa na conversa. */
+/** Abre o artifact do Claude Design no navegador; se não der, avisa na conversa. */
 export function openDesign(url: string): void {
   const id = chat.activeId;
-  api.openDesign(url).catch((e) => {
+  openUrl(url).catch((e) => {
     if (chat.activeId === id) chat.messages.push(localMessage("notice", errorMessage(e)));
   });
 }
@@ -475,11 +476,11 @@ async function finish(id: string, outcome: Outcome = null, continueQueue = true)
   for (const item of chat.queued[id] ?? []) item.sending = false;
   if (chat.activeId === id) {
     chat.messages = await api.listMessages(id);
-    // A resposta trouxe um artifact do Claude Design: abre na janela dele, como o app do Claude faz.
+    // A resposta trouxe um artifact do Claude Design: abre no navegador.
     const last = chat.messages.at(-1);
-    // Só com a linha `DESIGN:`: um link de artifact apenas citado na resposta não abre janela.
+    // Só com a linha `DESIGN:`: um link de artifact apenas citado na resposta não abre nada.
     // Só ao fim de uma resposta completa (parar não reabre o design anterior); a etapa do Designer
-    // da esteira não abre janela sozinha.
+    // da esteira não abre o design sozinha.
     const done = continueQueue && !outcome && !isStageConversation(id);
     const tagged = done && last?.role === "assistant" ? last.content.split("\n").reverse().find((l) => /^\W*DESIGN:/i.test(l.trim())) : undefined;
     const url = tagged ? designUrl(tagged) : null;

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { save as pickDestination } from "@tauri-apps/plugin-dialog";
   import { api, errorMessage } from "../api";
-  import { fileNameFor, previewDocument, type Artifact } from "../artifacts";
+  import { fileNameFor, PREVIEW_LINK, previewDocument, type Artifact } from "../artifacts";
+  import { openExternal } from "../links";
 
   interface Props {
     /** Versões do artifact, da mais antiga para a mais nova. */
@@ -15,6 +16,7 @@
   let tab = $state<"preview" | "code">("preview");
   let index = $state(0);
   let feedback = $state<string | null>(null);
+  let frame = $state<HTMLIFrameElement | null>(null);
 
   // Ao abrir outro artifact (ou outra versão pela conversa), mostra a versão pedida.
   $effect(() => {
@@ -26,6 +28,14 @@
   function notify(message: string) {
     feedback = message;
     setTimeout(() => (feedback = null), 2000);
+  }
+
+  /** Link clicado na prévia. */
+  function onmessage(event: MessageEvent) {
+    if (!frame || event.source !== frame.contentWindow || event.data?.type !== PREVIEW_LINK) return;
+    // O código da prévia não é confiável: sem um clique (ou tecla) recente do usuário, não abre nada.
+    if (navigator.userActivation?.isActive === false) return;
+    openExternal(String(event.data.url));
   }
 
   async function copy() {
@@ -44,6 +54,8 @@
     }
   }
 </script>
+
+<svelte:window {onmessage} />
 
 <section aria-label={`Artifact: ${artifact.title}`}>
   <header>
@@ -73,7 +85,7 @@
   {#if tab === "preview"}
     <!-- Isolado: sem acesso ao app nem aos dados do usuário. -->
     {#key artifact.code}
-      <iframe title={artifact.title} sandbox="allow-scripts" srcdoc={previewDocument(artifact)}></iframe>
+      <iframe bind:this={frame} title={artifact.title} sandbox="allow-scripts" srcdoc={previewDocument(artifact)}></iframe>
     {/key}
   {:else}
     <pre><code>{artifact.code}</code></pre>

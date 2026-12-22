@@ -4,6 +4,7 @@
   import "@xterm/xterm/css/xterm.css";
   import { onMount } from "svelte";
   import { api, errorMessage } from "../../api";
+  import { openExternal } from "../../links";
   import type { Conversation } from "../../types";
 
   interface Props {
@@ -30,6 +31,8 @@
       lineHeight: 1.25,
       cursorBlink: true,
       allowProposedApi: true,
+      // Sem isto o xterm abre os links com window.open, numa janela do app.
+      linkHandler: { activate: (_event, uri) => openExternal(uri) },
       theme: { background: "#0e0f11", foreground: "#d7d9de", cursor: "#a6b0f7", selectionBackground: "#33364e" },
     });
     const fit = new FitAddon();

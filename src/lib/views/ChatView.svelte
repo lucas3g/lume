@@ -12,7 +12,6 @@
 
 <script lang="ts">
   import { open as pickFiles, save as pickSave } from "@tauri-apps/plugin-dialog";
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import { tick, untrack } from "svelte";
   import { cubicOut } from "svelte/easing";
   import { actionsIn, calloutsIn, suggestionsIn } from "../callouts";
@@ -837,17 +836,13 @@
                 </button>
               {/each}
               {#each designLinks.get(message.id) ?? [] as url (url)}
-                <div class="design-link">
-                  <button type="button" class="artifact" onclick={() => openDesign(url)}>
-                    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent-text)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3zM3 9h18M8 9v10" /></svg>
-                    <span>
-                      <strong>Claude Design</strong>
-                      <span class="muted">Artifact · abrir</span>
-                    </span>
-                  </button>
-                  <!-- A janela do Lume tem o próprio login do claude.ai; o navegador já está logado. -->
-                  <button type="button" class="lnk" title={url} onclick={() => openUrl(url)}>Abrir no navegador ↗</button>
-                </div>
+                <button type="button" class="artifact" title={url} onclick={() => openDesign(url)}>
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent-text)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3zM3 9h18M8 9v10" /></svg>
+                  <span>
+                    <strong>Claude Design</strong>
+                    <span class="muted">Artifact · abrir no navegador</span>
+                  </span>
+                </button>
               {/each}
             </div>
           {/if}
@@ -1235,9 +1230,6 @@
   .artifact:hover { background: var(--hover); }
   .artifact span { display: flex; flex-direction: column; }
   .artifact .muted { font-size: 12px; }
-  .design-link { display: flex; align-items: center; gap: 12px; }
-  .design-link .lnk { font-size: 12px; color: var(--muted); background: none; border: none; padding: 0; }
-  .design-link .lnk:hover { color: var(--text); text-decoration: underline; }
 
   .markdown { overflow-wrap: anywhere; user-select: text; }
   .markdown :global(p) { margin: 0 0 12px; }
