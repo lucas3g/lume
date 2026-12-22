@@ -18,7 +18,7 @@ Quando a conta seguinte é de outro serviço, ela abre uma sessão própria e re
 
 ## Ditado
 
-O microfone no campo de mensagem usa o `/voice` do Claude Code: o Lume abre a tela interativa do CLI num terminal escondido, aciona o ditado e pega o texto por um hook que barra o envio, então nada vai a um modelo. O áudio é transcrito nos servidores da Anthropic e não conta no limite da conta. Precisa de uma conta do Claude conectada; no Windows o botão ainda não aparece.
+O microfone no campo de mensagem usa o `/voice` do Claude Code: o Lume abre a tela interativa do CLI num terminal escondido, aciona o ditado e pega o texto por um hook que barra o envio, então nada vai a um modelo. O áudio é transcrito nos servidores da Anthropic e não conta no limite da conta. Precisa de uma conta do Claude conectada. No Windows, o hook é o próprio `Lume.exe`.
 
 ## Desenvolvimento
 

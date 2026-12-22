@@ -5,7 +5,7 @@
 use super::INHERITED_ENV;
 use crate::application::{AppError, AppResult};
 use crate::domain::account::{Account, Provider};
-use portable_pty::{native_pty_system, Child, CommandBuilder, PtySize};
+use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
 use std::{
     io::{Read, Write},
@@ -27,7 +27,13 @@ const SETTLED: Duration = Duration::from_millis(1200);
 const KEY_PAUSE: Duration = Duration::from_millis(700);
 /// Tela larga: quase nenhuma frase quebra de linha.
 const SIZE: PtySize = PtySize { rows: 60, cols: 400, pixel_width: 0, pixel_height: 0 };
+/// Começo do campo de mensagem; o segundo é o dos terminais do Windows sem esses símbolos.
+const MARKS: [char; 2] = ['❯', '>'];
+const CURSOR_QUERY: &[u8] = b"\x1b[6n";
+/// Variável que diz ao hook onde deixar o texto.
+const FILE_VAR: &str = "LUME_VOICE_FILE";
 /// Guarda o texto e barra o envio (saída 2), mesmo que a gravação falhe.
+#[cfg(unix)]
 const HOOK: &str = r#"cat > "$LUME_VOICE_FILE.tmp"; mv "$LUME_VOICE_FILE.tmp" "$LUME_VOICE_FILE"; exit 2"#;
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -50,9 +56,31 @@ const CANCEL: u8 = 2;
 /// Pedido feito ao ditado em andamento (`RUN`, `STOP` ou `CANCEL`).
 static CURRENT: Mutex<Option<Arc<AtomicU8>>> = Mutex::new(None);
 
-/// O hook é um comando de shell Unix; no Windows o ditado ainda não existe.
-pub fn supported() -> bool {
-    cfg!(unix)
+#[cfg(unix)]
+fn hook() -> AppResult<serde_json::Value> {
+    Ok(serde_json::json!({ "type": "command", "command": HOOK }))
+}
+
+/// No Windows o shell dos hooks varia (Git Bash ou PowerShell), então o hook é o próprio Lume: com `args`,
+/// o CLI o executa direto, e `run_as_hook` faz o trabalho.
+#[cfg(windows)]
+fn hook() -> AppResult<serde_json::Value> {
+    let exe = std::env::current_exe().map_err(failed)?;
+    // Nos testes, o executável em uso é o de testes; o Lume fica em uma das pastas acima.
+    #[cfg(test)]
+    let exe = exe.ancestors().map(|dir| dir.join("Lume.exe")).find(|exe| exe.is_file()).expect("Lume.exe compilado");
+    Ok(serde_json::json!({ "type": "command", "command": exe, "args": [] }))
+}
+
+/// Se este processo é o hook do ditado, guarda o texto, barra o envio (saída 2) e encerra.
+#[cfg(windows)]
+pub fn run_as_hook() {
+    let Some(file) = std::env::var_os(FILE_VAR).map(PathBuf::from) else { return };
+    let mut prompt = vec![];
+    let _ = std::io::stdin().read_to_end(&mut prompt);
+    let partial = file.with_extension("tmp");
+    let _ = std::fs::write(&partial, prompt).and_then(|_| std::fs::rename(&partial, &file));
+    std::process::exit(2);
 }
 
 /// Conta que faz o ditado: a do computador, que já usa a tela interativa, ou a primeira do Claude.
@@ -91,7 +119,9 @@ pub fn stop(cancel: bool) {
 /// A tela do Claude Code num terminal escondido. Ao sair de cena, o processo morre e o microfone fecha.
 struct Tui {
     child: Box<dyn Child + Send + Sync>,
-    writer: Box<dyn Write + Send>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    /// O terminal existe enquanto isto existir; no Windows, a leitura da saída só termina depois.
+    _master: Box<dyn MasterPty + Send>,
     screen: Arc<Mutex<vt100::Parser>>,
     /// Onde o hook deixa o texto final.
     file: PathBuf,
@@ -115,7 +145,7 @@ impl Tui {
         let settings = serde_json::json!({
             "voice": { "enabled": true, "mode": "tap" },
             "language": "pt",
-            "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": HOOK }] }] },
+            "hooks": { "UserPromptSubmit": [{ "hooks": [hook()?] }] },
         });
         let mut cmd = CommandBuilder::new(cli);
         // Sem as configurações, os conectores e as ferramentas do usuário: abre mais rápido e só dita.
@@ -133,7 +163,7 @@ impl Tui {
         }
         cmd.env("TERM", "xterm-256color");
         cmd.env("LANG", "pt_BR.UTF-8");
-        cmd.env("LUME_VOICE_FILE", &file);
+        cmd.env(FILE_VAR, &file);
         // O que é ditado não vira conversa no histórico.
         cmd.env("CLAUDE_CODE_SKIP_PROMPT_HISTORY", "1");
         cmd.env("CLAUDE_CODE_AUTO_CONNECT_IDE", "false");
@@ -141,19 +171,23 @@ impl Tui {
 
         let pair = native_pty_system().openpty(SIZE).map_err(failed)?;
         let mut reader = pair.master.try_clone_reader().map_err(failed)?;
-        let writer = pair.master.take_writer().map_err(failed)?;
+        let writer = Arc::new(Mutex::new(pair.master.take_writer().map_err(failed)?));
         let child = pair.slave.spawn_command(cmd).map_err(failed)?;
         let screen = Arc::new(Mutex::new(new_screen()));
         let sink = screen.clone();
+        let answers = writer.clone();
         std::thread::spawn(move || {
-            // O terminal existe enquanto alguém lê a saída dele.
-            let _master = pair.master;
             let mut buffer = [0u8; 8192];
             while let Ok(n @ 1..) = reader.read(&mut buffer) {
+                // O terminal do Windows pergunta onde está o cursor e só segue depois da resposta.
+                if buffer[..n].windows(CURSOR_QUERY.len()).any(|bytes| bytes == CURSOR_QUERY) {
+                    let mut writer = answers.lock().unwrap();
+                    let _ = writer.write_all(b"\x1b[1;1R").and_then(|_| writer.flush());
+                }
                 sink.lock().unwrap().process(&buffer[..n]);
             }
         });
-        Ok(Tui { child, writer, screen, file })
+        Ok(Tui { child, writer, _master: pair.master, screen, file })
     }
 
     fn rows(&self) -> Vec<String> {
@@ -161,13 +195,37 @@ impl Tui {
     }
 
     fn press(&mut self, keys: &str) -> AppResult<()> {
-        self.writer.write_all(keys.as_bytes()).and_then(|_| self.writer.flush()).map_err(failed)
+        let mut writer = self.writer.lock().unwrap();
+        writer.write_all(keys.as_bytes()).and_then(|_| writer.flush()).map_err(failed)
     }
 
     /// Texto barrado pelo hook, quando o CLI já o enviou.
     fn submitted(&self) -> Option<String> {
         let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&self.file).ok()?).ok()?;
         Some(json["prompt"].as_str()?.trim().to_owned())
+    }
+
+    /// Passa das telas iniciais e espera o campo de mensagem; `false` se `stopped` antes disso.
+    fn ready(&mut self, stopped: impl Fn() -> bool) -> AppResult<bool> {
+        let started = Instant::now();
+        let mut last_key: Option<Instant> = None;
+        while composer(&self.rows()).is_none() {
+            if stopped() {
+                return Ok(false);
+            }
+            self.alive()?;
+            if started.elapsed() > READY_TIMEOUT {
+                return Err(AppError("O Claude Code demorou demais para abrir o ditado.".into()));
+            }
+            if last_key.is_none_or(|at| at.elapsed() > KEY_PAUSE)
+                && let Some(key) = intro_key(&self.rows())?
+            {
+                self.press(key)?;
+                last_key = Some(Instant::now());
+            }
+            std::thread::sleep(TICK);
+        }
+        Ok(!stopped())
     }
 
     fn alive(&mut self) -> AppResult<()> {
@@ -190,14 +248,14 @@ fn rows(parser: &vt100::Parser) -> Vec<String> {
 /// Linhas do campo de mensagem do CLI: fica entre duas linhas horizontais. `None` se ele não está na tela.
 fn field(rows: &[String]) -> Option<std::ops::Range<usize>> {
     let line = |row: &String| row.starts_with("──");
-    let start = rows.iter().enumerate().rposition(|(i, row)| row.starts_with('❯') && i > 0 && line(&rows[i - 1]))?;
+    let start = rows.iter().enumerate().rposition(|(i, row)| row.starts_with(MARKS) && i > 0 && line(&rows[i - 1]))?;
     let end = start + rows[start..].iter().position(line)?;
     Some(start..end)
 }
 
 /// Texto do campo de mensagem do CLI.
 fn composer(rows: &[String]) -> Option<String> {
-    let text = rows[field(rows)?].iter().map(|r| r.trim_start_matches('❯').trim()).collect::<Vec<_>>().join(" ");
+    let text = rows[field(rows)?].iter().map(|r| r.strip_prefix(MARKS).unwrap_or(r).trim()).collect::<Vec<_>>().join(" ");
     // Sem texto, o campo mostra um exemplo; ao ouvir, o cursor vira uma barrinha de volume.
     let text = text.trim_matches(|c: char| c.is_whitespace() || ('▁'..='█').contains(&c));
     Some(if text.starts_with("Try \"") { String::new() } else { text.to_owned() })
@@ -230,7 +288,7 @@ fn intro_key(rows: &[String]) -> AppResult<Option<&'static str>> {
     }
     // A pasta é a do próprio Lume. A pergunta vem com "No, exit" escolhido.
     if shows(rows, &["trust this folder", "Trust this folder"]) {
-        return Ok(if shows(rows, &["❯ Yes", "❯ 1. Yes"]) { Some("\r") } else { Some("\x1b[B") });
+        return Ok(if shows(rows, &["❯ Yes", "❯ 1. Yes", "> Yes", "> 1. Yes"]) { Some("\r") } else { Some("\x1b[B") });
     }
     Ok(shows(rows, &["Choose the text style", "Press Enter to continue"]).then_some("\r"))
 }
@@ -239,27 +297,8 @@ fn dictate(cli: &Path, config_dir: Option<&str>, cwd: &str, request: &AtomicU8, 
     let requested = || request.load(Ordering::Relaxed);
     let mut tui = Tui::open(cli, config_dir, cwd)?;
 
-    let started = Instant::now();
-    let mut last_key: Option<Instant> = None;
-    while composer(&tui.rows()).is_none() {
-        // Parado antes de o microfone abrir: não há o que transcrever.
-        if requested() != RUN {
-            return Ok(());
-        }
-        tui.alive()?;
-        if started.elapsed() > READY_TIMEOUT {
-            return Err(AppError("O Claude Code demorou demais para abrir o ditado.".into()));
-        }
-        if last_key.is_none_or(|at| at.elapsed() > KEY_PAUSE)
-            && let Some(key) = intro_key(&tui.rows())?
-        {
-            tui.press(key)?;
-            last_key = Some(Instant::now());
-        }
-        std::thread::sleep(TICK);
-    }
-
-    if requested() != RUN {
+    // Parado antes de o microfone abrir: não há o que transcrever.
+    if !tui.ready(|| requested() != RUN)? {
         return Ok(());
     }
     tui.press(" ")?;
@@ -360,6 +399,7 @@ mod tests {
     fn le_o_campo_e_ignora_o_exemplo() {
         assert_eq!(composer(&lines("❯ antigo\n────\n❯ olá, tudo\n  bem? ▃\n────\n  ● REC")).unwrap(), "olá, tudo bem?");
         assert_eq!(composer(&lines("────\n❯ Try \"write a test\"\n────")).unwrap(), "");
+        assert_eq!(composer(&lines("────\n> pode\n────")).unwrap(), "pode");
         assert_eq!(composer(&lines(" Trust this folder?\n ❯ No, exit")), None);
     }
 
@@ -497,21 +537,24 @@ sleep 20
     #[test]
     #[ignore]
     fn o_hook_barra_o_envio_no_cli_real() {
-        let mut tui = Tui::open(&super::super::find_cli().unwrap(), None, env!("CARGO_MANIFEST_DIR")).unwrap();
+        let dir = std::env::temp_dir().join("lume-teste-do-ditado");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut tui = Tui::open(&super::super::find_cli().unwrap(), None, dir.to_str().unwrap()).unwrap();
+        // Com acento: o texto passa pelo terminal e pelo hook sem perder a codificação.
         let wait = |ready: &dyn Fn() -> bool| {
             let started = Instant::now();
             while !ready() {
-                assert!(started.elapsed() < READY_TIMEOUT);
+                assert!(started.elapsed() < READY_TIMEOUT, "o CLI não respondeu");
                 std::thread::sleep(TICK);
             }
         };
-        wait(&|| composer(&tui.rows()).is_some());
+        assert!(tui.ready(|| false).unwrap_or_else(|AppError(e)| panic!("{e}\n{}", tui.rows().join("\n"))));
         assert_eq!(composer(&tui.rows()).unwrap(), "");
         std::thread::sleep(KEY_PAUSE);
-        tui.press("teste do ditado").unwrap();
-        wait(&|| composer(&tui.rows()).as_deref() == Some("teste do ditado"));
+        tui.press("ditado com acentuação").unwrap();
+        wait(&|| composer(&tui.rows()).as_deref() == Some("ditado com acentuação"));
         tui.press("\r").unwrap();
         wait(&|| tui.submitted().is_some());
-        assert_eq!(tui.submitted().unwrap(), "teste do ditado");
+        assert_eq!(tui.submitted().unwrap(), "ditado com acentuação");
     }
 }

@@ -637,7 +637,7 @@ pub fn terminal_close(app: App<'_>, id: String) {
 
 #[tauri::command(async)]
 pub fn dictation_available(app: App<'_>) -> AppResult<bool> {
-    Ok(voice::supported() && app.cli_found && voice::account(&app.accounts.list()?).is_some())
+    Ok(app.cli_found && voice::account(&app.accounts.list()?).is_some())
 }
 
 #[tauri::command(async)]

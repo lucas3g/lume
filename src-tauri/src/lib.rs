@@ -15,6 +15,9 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Antes de tudo: como hook do ditado, este processo não abre o app.
+    #[cfg(windows)]
+    infrastructure::claude_cli::voice::run_as_hook();
     tauri::Builder::default()
         // Fica em primeiro: abrir o Lume de novo só traz a janela que já está aberta, sem um segundo
         // processo disputando o mesmo banco e as mesmas sessões.
