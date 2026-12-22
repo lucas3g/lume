@@ -45,6 +45,7 @@
   import { agents } from "../state/agents.svelte";
   import { api, errorMessage } from "../api";
   import { activeConversation, askAside, backgroundTool, openDesign, branchAt, cancel, cancelEdit, chat, decide, enqueue, forgetParked, regenerate, send, sendNow, setAgent, setEffort, setMode, setModel, startEdit, unqueue } from "../state/chat.svelte";
+  import { cancelDictation, detectDictation, dictation, finishDictation, startDictation } from "../state/dictation.svelte";
   import { NEW_CONVERSATION, readDraft, saveDraft } from "../state/drafts";
   import { projectName, projects } from "../state/projects.svelte";
   import { refreshStatus, togglePanel, workspace, type Panel } from "../state/workspace.svelte";
@@ -307,6 +308,22 @@
     });
   });
 
+  /** Ditado: liga o microfone na posição do cursor; de novo, desliga e fica com o texto. */
+  const dictating = $derived(dictation.status !== "off");
+  function toggleDictation() {
+    if (dictating) void finishDictation();
+    else {
+      const end = draft.length;
+      startDictation({ read: () => draft, write: (text) => (draft = text) }, { start: input?.selectionStart ?? end, end: input?.selectionEnd ?? end });
+    }
+    input?.focus();
+  }
+  // Trocar de conversa ou sair do chat fecha o microfone.
+  $effect.pre(() => {
+    draftKey;
+    return () => untrack(cancelDictation);
+  });
+
   function removePasted(index: number) {
     pasted = pasted.filter((_, i) => i !== index);
   }
@@ -391,11 +408,13 @@
   }
 
   function edit(message: Message) {
+    cancelDictation();
     startEdit(message);
     draft = message.content;
   }
 
   function stopEditing() {
+    cancelDictation();
     cancelEdit();
     draft = "";
   }
@@ -455,6 +474,11 @@
   }
 
   async function submit() {
+    if (dictating) {
+      const key = draftKey;
+      // Ditado que falhou ou foi descartado: o texto pode estar incompleto, então não vai sozinho.
+      if (!(await finishDictation()) || key !== draftKey) return;
+    }
     if (!canSend || rewriting) return;
     rewriteError = null;
     // Mandou mensagem (inclusive para a fila, com o agente trabalhando): volta a acompanhar o fim.
@@ -527,6 +551,11 @@
   }
 
   function onKeydown(event: KeyboardEvent) {
+    if (event.key === "Escape" && dictating) {
+      event.preventDefault();
+      void finishDictation();
+      return;
+    }
     if (commandKey(event)) return;
     // Shift+Tab alterna o modo, como no Claude Code; o modo arriscado fica de fora do ciclo.
     if (event.key === "Tab" && event.shiftKey && !event.isComposing && !event.repeat && isAgent && conversation) {
@@ -566,6 +595,7 @@
   });
 
   onMount(async () => {
+    void detectDictation();
     const skills = await api.listSkills(SCOPE_ALL);
     commands = skills.filter((s) => s.enabled).map((s) => ({ name: s.name, description: s.description }));
   });
@@ -998,15 +1028,28 @@
             </div>
           {/if}
           {#if rewriteError}<p class="error-text rewrite-error" role="alert">{rewriteError}</p>{/if}
+          {#if dictation.error}<p class="error-text rewrite-error" role="alert">{dictation.error}</p>{/if}
           <div class="entry">
             <button type="button" class="tool" aria-label="Anexar arquivos" title="Anexar arquivos" onclick={attach}>
               <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
             </button>
-            <textarea bind:this={input} aria-label="Mensagem" rows="1" placeholder="Digite / para comandos · cole imagens aqui" bind:value={draft} onkeydown={onKeydown} onpaste={onPaste} readonly={rewriting}></textarea>
-            {#if canRewrite || rewriting}
+            <textarea bind:this={input} aria-label="Mensagem" rows="1" placeholder={dictation.status === "starting" ? "Abrindo o microfone…" : dictation.status === "listening" ? "Ouvindo… pode falar" : "Digite / para comandos · cole imagens aqui"} bind:value={draft} onkeydown={onKeydown} onpaste={onPaste} readonly={rewriting || dictating}></textarea>
+            {#if (canRewrite && !dictating) || rewriting}
               <button type="button" class="gen" onclick={rewriteDraft} disabled={rewriting}
                 title="Reescreve a mensagem digitada num texto mais claro e organizado (não envia)">
                 {#if rewriting}<span class="spinner" aria-hidden="true"></span>Gerando…{:else}Gerar com IA{/if}
+              </button>
+            {/if}
+            {#if dictation.available}
+              <button type="button" class="tool mic" class:on={dictating} aria-label={dictating ? "Parar o ditado" : "Ditar"} aria-pressed={dictating}
+                title={dictating ? "Parar o ditado (Esc) · Enter envia" : "Ditar: fale e o texto entra no campo"} onclick={toggleDictation} disabled={rewriting || dictation.status === "finishing"}>
+                {#if dictation.status === "listening"}
+                  <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                {:else if dictating}
+                  <span class="spinner" aria-hidden="true"></span>
+                {:else}
+                  <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" /></svg>
+                {/if}
               </button>
             {/if}
             <!-- Parar fica sempre à mão durante o trabalho; com texto digitado, Enviar aparece ao lado. -->
@@ -1281,6 +1324,13 @@
   .spacer { flex: 1; }
   .tool { width: 32px; height: 32px; flex-shrink: 0; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); }
   .tool:hover, .pick:hover, .account:hover { background: var(--hover); color: var(--text); }
+  .mic.on { background: var(--hover); color: var(--accent-text); }
+  .wave { display: flex; align-items: center; gap: 2px; height: 16px; }
+  .wave i { width: 2px; height: 14px; border-radius: 1px; background: currentColor; animation: wave 0.9s ease-in-out infinite alternate; }
+  .wave i:nth-child(2) { animation-delay: -0.5s; }
+  .wave i:nth-child(3) { animation-delay: -0.2s; }
+  .wave i:nth-child(4) { animation-delay: -0.7s; }
+  @keyframes wave { from { transform: scaleY(0.25); } to { transform: scaleY(1); } }
   .send { width: 30px; height: 30px; margin-bottom: 1px; flex-shrink: 0; display: grid; place-items: center; border: 0; border-radius: 9px; background: var(--accent); color: #fff; }
   .send:hover { background: var(--accent-hover); }
   .gen { height: 30px; margin-bottom: 1px; flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 9px; background: transparent; color: var(--text-2); font-size: 12.5px; white-space: nowrap; }

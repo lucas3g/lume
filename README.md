@@ -16,6 +16,10 @@ Cada conta tem um tipo, e o Lume conversa pelo CLI desse serviço instalado no c
 
 Quando a conta seguinte é de outro serviço, ela abre uma sessão própria e recebe o diálogo já gravado como contexto. Contas do ChatGPT e do Gemini usam o modelo configurado no CLI delas e não pedem autorização a cada ação: o que passa do modo de permissão da conversa é recusado pelo próprio CLI. Skills, conectores e agentes do Lume valem só para contas do Claude.
 
+## Ditado
+
+O microfone no campo de mensagem usa o `/voice` do Claude Code: o Lume abre a tela interativa do CLI num terminal escondido, aciona o ditado e pega o texto por um hook que barra o envio, então nada vai a um modelo. O áudio é transcrito nos servidores da Anthropic e não conta no limite da conta. Precisa de uma conta do Claude conectada; no Windows o botão ainda não aparece.
+
 ## Desenvolvimento
 
 Requisitos: Rust, Node 24, pnpm e o Claude Code CLI.

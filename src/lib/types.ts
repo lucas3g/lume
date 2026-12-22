@@ -718,3 +718,9 @@ export interface PipelineConfig {
   /** A caixinha de push já vem marcada no fim da execução. */
   push: boolean;
 }
+
+/** Andamento do ditado. Um texto que não é `done` é substituído pelo próximo. */
+export type DictationEvent =
+  | { kind: "listening" | "ended" }
+  | { kind: "text"; text: string; done: boolean }
+  | { kind: "error"; message: string };

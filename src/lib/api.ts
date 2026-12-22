@@ -1,10 +1,10 @@
 // Único ponto de contato da interface com o núcleo Rust.
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { CodeScope } from "./state/logins.svelte";
 import type {
-  Account, AccountConnector, Agent, ConnectorsElsewhere, JiraBoards, JiraIssueList, JiraTaskBrief, SubagentStep, AgentDraft, ChatEvent, Connector, Conversation, FileEntry, FileView, FlagKey, Flags, HistSession, HistoryStatus,
+  Account, AccountConnector, Agent, DictationEvent, ConnectorsElsewhere, JiraBoards, JiraIssueList, JiraTaskBrief, SubagentStep, AgentDraft, ChatEvent, Connector, Conversation, FileEntry, FileView, FlagKey, Flags, HistSession, HistoryStatus,
   Delivery, GitInfo, MemoryFile, Message, MessageHit, ModelOption, PipelineConfig, PipelineDetail, PipelineMetrics, PipelineRun, PipelineStatus, ReviewPick, TierModels, PastedImage, BotLook, OfficeLooks, PluginListing, Project, ProjectFile, Provider, ProviderInfo, Task, TaskForm, ServerListing, ServerPage, Skill, Switch, UsageLimit, UsageReport, WorkspaceStatus,
 } from "./types";
 
@@ -174,6 +174,11 @@ export const api = {
   terminalClose: (id: string) => invoke<void>("terminal_close", { id }),
   onTerminalOutput: (handler: (p: { id: string; data: string }) => void): Promise<UnlistenFn> =>
     listen<{ id: string; data: string }>("terminal-output", (e) => handler(e.payload)),
+
+  dictationAvailable: () => invoke<boolean>("dictation_available"),
+  dictationStart: (handler: (e: DictationEvent) => void) =>
+    invoke<void>("dictation_start", { onEvent: new Channel<DictationEvent>(handler) }),
+  dictationStop: (cancel: boolean) => invoke<void>("dictation_stop", { cancel }),
 
   listAccountConnectors: () => invoke<AccountConnector[]>("list_account_connectors"),
   linkConnector: (name: string) => invoke<void>("link_connector", { name }),

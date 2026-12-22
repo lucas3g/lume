@@ -26,8 +26,11 @@ use crate::domain::{
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::Arc};
-use crate::infrastructure::cli_output::CodeScope;
-use tauri::{AppHandle, State};
+use crate::infrastructure::{
+    claude_cli::{find_cli, voice::{self, DictationEvent}},
+    cli_output::CodeScope,
+};
+use tauri::{ipc::Channel, AppHandle, State};
 
 type App<'a> = State<'a, Arc<Container>>;
 
@@ -628,6 +631,30 @@ pub fn terminal_resize(app: App<'_>, id: String, cols: u16, rows: u16) -> AppRes
 #[tauri::command(async)]
 pub fn terminal_close(app: App<'_>, id: String) {
     app.terminals.close(&id);
+}
+
+// ---- ditado
+
+#[tauri::command(async)]
+pub fn dictation_available(app: App<'_>) -> AppResult<bool> {
+    Ok(voice::supported() && app.cli_found && voice::account(&app.accounts.list()?).is_some())
+}
+
+#[tauri::command(async)]
+pub fn dictation_start(app: App<'_>, on_event: Channel<DictationEvent>) -> AppResult<()> {
+    let accounts = app.accounts.list()?;
+    let account = voice::account(&accounts).ok_or_else(|| AppError("O ditado precisa de uma conta do Claude conectada.".into()))?;
+    let cli = find_cli().ok_or_else(|| AppError("O Claude Code não está instalado neste computador.".into()))?;
+    voice::start(cli, account.config_dir.clone(), app.conversations.chat_dir.clone(), move |event| {
+        let _ = on_event.send(event);
+    });
+    Ok(())
+}
+
+/// Fecha o microfone; com `cancel`, o que foi dito é descartado.
+#[tauri::command(async)]
+pub fn dictation_stop(cancel: bool) {
+    voice::stop(cancel);
 }
 
 // ---- conectores

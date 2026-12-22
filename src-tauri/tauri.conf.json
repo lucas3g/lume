@@ -43,6 +43,7 @@
     "category": "Productivity",
     "createUpdaterArtifacts": true,
     "macOS": {
+      "entitlements": "Entitlements.plist",
       "signingIdentity": "Apple Development: Lucas Emanuel Silva (F3GFGW7DVG)"
     }
   },

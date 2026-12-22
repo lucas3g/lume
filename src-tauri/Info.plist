@@ -4,5 +4,7 @@
 <dict>
   <key>NSLocalNetworkUsageDescription</key>
   <string>O Lume acessa a rede local para alcançar servidores e dispositivos usados pelas sessões do Claude Code.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>O Lume usa o microfone para o ditado: o Claude Code transcreve a sua fala no campo de mensagem.</string>
 </dict>
 </plist>

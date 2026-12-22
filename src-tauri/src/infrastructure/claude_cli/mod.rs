@@ -8,6 +8,7 @@ pub mod models;
 pub mod plugins;
 pub mod stream;
 pub mod usage;
+pub mod voice;
 
 use std::{
     path::{Path, PathBuf},

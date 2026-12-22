@@ -103,6 +103,8 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         (MAIN_WINDOW, WindowEvent::CloseRequested { api, .. }) => {
             api.prevent_close();
             let _ = window.hide();
+            // Escondida, a janela não mostra que o microfone está aberto: o ditado termina, e o texto fica no campo.
+            crate::infrastructure::claude_cli::voice::stop(false);
         }
         // De volta ao primeiro plano: o que esperava atenção foi visto.
         (MAIN_WINDOW, WindowEvent::Focused(true)) => {
