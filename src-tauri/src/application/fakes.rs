@@ -503,6 +503,9 @@ impl VersionControl for FakeVcs {
     fn failed_log(&self, _root: &str, job_id: &str) -> Option<String> {
         Some(format!("log do job {job_id}: assert falhou"))
     }
+    fn ci_run(&self, _root: &str, run_id: &str, _repo: Option<&str>) -> AppResult<crate::domain::ci::CiRun> {
+        Ok(crate::domain::ci::CiRun { status: "completed".into(), url: format!("https://github.com/loja/loja/actions/runs/{run_id}"), jobs: vec![] })
+    }
 }
 
 /// Catálogo de plugins em memória; instalar e remover só mudam o estado e ficam no registro.

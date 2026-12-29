@@ -3,6 +3,7 @@
 
 import { untrack } from "svelte";
 import { confetti } from "./confetti";
+import { filePathOf, revealFile } from "./links";
 import { marks, taskKey, toggleTask } from "./state/marks.svelte";
 
 export interface CalloutOptions {
@@ -173,12 +174,34 @@ export function callouts(options: CalloutOptions) {
       cleanup.push(() => wrap.replaceWith(pre));
     });
 
-    // Clique num trecho de código copia (se não estiver selecionando texto).
+    root.querySelectorAll<HTMLElement>("code").forEach((code) => {
+      if (code.closest("pre") || !filePathOf(code.textContent ?? "")) return;
+      code.classList.add("path");
+      code.title = "Mostrar na pasta";
+    });
+
+    // Clique num caminho de arquivo mostra o arquivo na pasta; nos outros trechos de código, copia
+    // (se não estiver selecionando texto).
     const onclick = (event: MouseEvent) => {
       const code = (event.target as HTMLElement).closest("code");
       if (!code || code.closest("pre") || !root.contains(code)) return;
       if (!window.getSelection()?.isCollapsed) return;
-      navigator.clipboard?.writeText(code.textContent ?? "").then(
+      const text = code.textContent ?? "";
+      const path = filePathOf(text);
+      const revealed = path && revealFile(path);
+      // O arquivo não existe (ou o trecho só parece um caminho, ex.: `/api/users`): copia. O pedido de cópia
+      // sai já no clique, à espera da resposta: o WebKit pode recusar uma cópia pedida depois dele.
+      const copied = revealed
+        ? navigator.clipboard?.write([
+            new ClipboardItem({
+              "text/plain": revealed.then(
+                () => Promise.reject(new Error("Arquivo mostrado na pasta: nada a copiar")),
+                () => new Blob([text], { type: "text/plain" }),
+              ),
+            }),
+          ])
+        : navigator.clipboard?.writeText(text);
+      copied?.then(
         () => {
           code.classList.remove("copied");
           void code.offsetWidth;

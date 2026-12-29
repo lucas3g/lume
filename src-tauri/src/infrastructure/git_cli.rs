@@ -330,6 +330,16 @@ impl VersionControl for GitCli {
         run_or_error(with_shell_path(&mut cmd), "gh").ok().filter(|l| !l.trim().is_empty())
     }
 
+    fn ci_run(&self, root: &str, run_id: &str, repo: Option<&str>) -> AppResult<crate::domain::ci::CiRun> {
+        let mut cmd = Command::new("gh");
+        cmd.current_dir(root).args(["run", "view", run_id, "--json", "status,url,jobs"]);
+        if let Some(repo) = repo {
+            cmd.arg(format!("--repo={repo}"));
+        }
+        let out = run_or_error(with_shell_path(&mut cmd), "gh")?;
+        serde_json::from_str(&out).map_err(|e| AppError(format!("Não foi possível ler os passos que o gh informou: {e}")))
+    }
+
     fn open_pr(&self, root: &str, base: &str, head: &str, title: &str, body: &str) -> AppResult<String> {
         let mut cmd = Command::new("gh");
         cmd.current_dir(root).args(["pr", "create", "--base", base, "--head", head, "--title", title, "--body", body]);

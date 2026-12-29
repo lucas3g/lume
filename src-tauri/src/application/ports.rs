@@ -213,6 +213,8 @@ pub trait VersionControl: Send + Sync {
     fn pr_open(&self, root: &str, url: &str) -> bool;
     /// Log das etapas que falharam num job do GitHub Actions.
     fn failed_log(&self, root: &str, job_id: &str) -> Option<String>;
+    /// Jobs e passos de uma execução do GitHub Actions; sem `repo`, a do repositório da pasta.
+    fn ci_run(&self, root: &str, run_id: &str, repo: Option<&str>) -> AppResult<crate::domain::ci::CiRun>;
 }
 
 /// Lê um arquivo escolhido pelo usuário para uso como anexo.

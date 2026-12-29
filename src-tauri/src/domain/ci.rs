@@ -25,6 +25,44 @@ pub struct Check {
     pub link: Option<String>,
 }
 
+/// Uma execução do GitHub Actions como o `gh run view --json status,url,jobs` informa.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CiRun {
+    pub status: String,
+    pub url: String,
+    pub jobs: Vec<CiJob>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all(deserialize = "camelCase"))]
+pub struct CiJob {
+    pub database_id: i64,
+    pub name: String,
+    pub status: String,
+    /// Vazio enquanto não termina.
+    pub conclusion: String,
+    pub started_at: String,
+    /// Ano 1 enquanto não termina.
+    pub completed_at: String,
+    /// Vazio ou `null` enquanto o job espera uma máquina.
+    #[serde(default)]
+    pub steps: Option<Vec<CiStep>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all(deserialize = "camelCase"))]
+pub struct CiStep {
+    pub number: i64,
+    pub name: String,
+    pub status: String,
+    pub conclusion: String,
+    /// O `gh` anterior à 2.60 não informa os horários dos passos.
+    #[serde(default)]
+    pub started_at: String,
+    #[serde(default)]
+    pub completed_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Verdict {
     NoChecks,
@@ -149,6 +187,24 @@ mod tests {
         assert_eq!(verdict(&[check("a", "pass"), check("b", "pending"), check("c", "fail")]), Verdict::Pending);
         assert_eq!(verdict(&[check("a", "pass"), check("b", "skipping")]), Verdict::Passed);
         assert_eq!(verdict(&[check("a", "pass"), check("b", "fail")]), Verdict::Failed(vec![check("b", "fail")]));
+    }
+
+    #[test]
+    fn reads_a_run_with_a_waiting_job() {
+        let json = r#"{"status":"in_progress","url":"https://github.com/o/r/actions/runs/1","jobs":[
+            {"databaseId":7,"name":"build","status":"in_progress","conclusion":"","startedAt":"2026-12-22T17:00:27Z","completedAt":"0001-01-01T00:00:00Z","url":"u",
+             "steps":[{"number":1,"name":"Set up job","status":"completed","conclusion":"success","startedAt":"2026-12-22T17:00:27Z","completedAt":"2026-12-22T17:00:28Z"}]},
+            {"databaseId":8,"name":"deploy","status":"queued","conclusion":"","startedAt":"0001-01-01T00:00:00Z","completedAt":"0001-01-01T00:00:00Z","url":"u","steps":null}]}"#;
+        let run: CiRun = serde_json::from_str(json).unwrap();
+        assert_eq!(run.jobs[0].steps.as_ref().unwrap()[0].name, "Set up job");
+        // A interface recebe os campos em snake_case.
+        assert_eq!(serde_json::to_value(&run).unwrap()["jobs"][1]["database_id"], 8);
+    }
+
+    #[test]
+    fn reads_steps_without_times_from_an_older_gh() {
+        let step: CiStep = serde_json::from_str(r#"{"number":1,"name":"Set up job","status":"completed","conclusion":"success"}"#).unwrap();
+        assert_eq!(step.started_at, "");
     }
 
     #[test]

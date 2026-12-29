@@ -355,6 +355,31 @@ export interface WorkspaceStatus {
   files: ChangedFile[];
 }
 
+/** Um passo de um job do GitHub Actions. */
+export interface CiStep {
+  number: number;
+  name: string;
+  /** "queued", "in_progress", "completed"… */
+  status: string;
+  /** "success", "failure", "skipped"…; vazio enquanto não termina. */
+  conclusion: string;
+  started_at: string;
+  completed_at: string;
+}
+
+export interface CiJob extends Omit<CiStep, "number"> {
+  database_id: number;
+  /** `null` enquanto o job espera uma máquina. */
+  steps: CiStep[] | null;
+}
+
+/** Uma execução do GitHub Actions com os jobs e os passos de cada um. */
+export interface CiRun {
+  status: string;
+  url: string;
+  jobs: CiJob[];
+}
+
 /** Arquivo da memória que o Claude Code mantém na pasta do projeto. */
 export interface MemoryFile {
   name: string;

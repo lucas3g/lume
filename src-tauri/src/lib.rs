@@ -162,6 +162,7 @@ pub fn run() {
             commands::workspace_status,
             commands::workspace_diff,
             commands::workspace_commit,
+            commands::workspace_ci_run,
             commands::terminal_open,
             commands::terminal_write,
             commands::terminal_resize,

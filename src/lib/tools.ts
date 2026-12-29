@@ -69,6 +69,26 @@ export function summarize(name: string, input: Record<string, unknown>): ToolSum
   return { label: LABELS[name] ?? name, target };
 }
 
+/** Execução do GitHub Actions; sem `repo`, a do repositório da pasta da sessão. */
+export interface CiRef {
+  runId: string;
+  repo: string | null;
+}
+
+/** As execuções que os `gh run watch <id>` de um comando acompanham (só as que trazem o id escrito). */
+export function ciWatchesOf(command: string): CiRef[] {
+  // Um comando quebrado em linhas com `\` é uma linha só.
+  const watches = command.replace(/\\\r?\n/g, " ").matchAll(/\bgh\s+run\s+watch\b([^\n;&|]*)/g);
+  const refs = new Map<string, CiRef>();
+  for (const [, args] of watches) {
+    // Os ids têm muitos dígitos: um número curto é o valor de outra opção (ex.: `--interval 30`).
+    const runId = args.match(/(?:^|\s)["']?(\d{6,})(?![\w./-])/)?.[1];
+    const repo = args.match(/\s(?:--repo[\s=]+|-R[\s=]*)["']?((?:https?:\/\/)?[\w.-]+(?:\/[\w.-]+)+)/)?.[1] ?? null;
+    if (runId) refs.set(runId, { runId, repo });
+  }
+  return [...refs.values()];
+}
+
 /** Par antes/depois de uma edição, quando a ferramenta altera um trecho de arquivo. */
 export function editDiff(input: Record<string, unknown>): { before: string; after: string } | null {
   if (typeof input.old_string === "string" && typeof input.new_string === "string") {

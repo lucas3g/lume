@@ -17,6 +17,7 @@
   import { actionsIn, calloutsIn, suggestionsIn } from "../callouts";
   import { callouts, liveCallouts } from "../callout-actions";
   import Minimap from "../components/Minimap.svelte";
+  import CiRunSteps from "../components/CiRunSteps.svelte";
   import PlanRecord from "../components/PlanRecord.svelte";
   import Recap from "../components/Recap.svelte";
   import { isPinned, marks, taskKey, togglePin } from "../state/marks.svelte";
@@ -49,7 +50,7 @@
   import { projectName, projects } from "../state/projects.svelte";
   import { refreshStatus, togglePanel, workspace, type Panel } from "../state/workspace.svelte";
   import { closeSubagent, loadSubagents, openSubagent, runOf, runsOf, statusLabel, subagents } from "../state/subagents.svelte";
-  import { EXIT_PLAN, groupThread, isAgentTool, parseToolUse, planCount, summarize, touchedFiles, type ThreadBlock, type ToolUse } from "../tools";
+  import { ciWatchesOf, EXIT_PLAN, groupThread, isAgentTool, parseToolUse, planCount, summarize, touchedFiles, type ThreadBlock, type ToolUse } from "../tools";
   import { pastedImageFiles, readPastedImage } from "../paste";
   import { DEFAULT_EFFORT, DEFAULT_MODEL, MODES, SCOPE_ALL, type Message, type PastedImage, type View } from "../types";
   import { onMount } from "svelte";
@@ -130,6 +131,8 @@
   const turn = $derived(chat.activeId ? chat.turns[chat.activeId] : undefined);
   /** Comandos da conversa aberta que seguem rodando em segundo plano. */
   const backgroundTools = $derived(turn?.background ?? []);
+  /** Comando em segundo plano com os passos do GitHub Actions à mostra. */
+  let openCiTool = $state<string | null>(null);
   $effect(() => {
     if (backgroundTools.length) return useLiveClock();
   });
@@ -886,12 +889,25 @@
             {#each backgroundTools as tool (tool.id)}
               {@const command = typeof tool.input.command === "string" ? tool.input.command : ""}
               {@const summary = summarize(tool.name, tool.input)}
-              <div class="agent-chip" title={command || undefined}>
+              {@const ciRuns = ciWatchesOf(command)}
+              {#snippet chip()}
                 <span class="pulse" aria-hidden="true"></span>
                 <!-- A descrição do comando vem como rótulo; sem ela, o próprio comando. -->
                 <span class="agent-name">{summary.target || summary.label || "Comando"}</span>
                 <span class="agent-activity">em segundo plano · {formatDuration(liveClock.now - tool.startedAt)}</span>
-              </div>
+              {/snippet}
+              {#if ciRuns.length && chat.activeId}
+                {@const open = openCiTool === tool.id}
+                <button type="button" class="agent-chip" class:on={open} aria-expanded={open} title={`Ver os passos no GitHub Actions\n${command}`} onclick={() => (openCiTool = open ? null : tool.id)}>
+                  {@render chip()}
+                  <svg class="chevron" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6" /></svg>
+                </button>
+                {#if open}
+                  {#each ciRuns as target (target.runId)}<CiRunSteps conversationId={chat.activeId} {target} />{/each}
+                {/if}
+              {:else}
+                <div class="agent-chip" title={command || undefined}>{@render chip()}</div>
+              {/if}
             {/each}
           </div>
         {/if}
@@ -1222,6 +1238,7 @@
   .agent-name { flex-shrink: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
   .agent-activity { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
   .agent-chip svg { flex-shrink: 0; color: var(--muted); }
+  .agent-chip.on .chevron { transform: rotate(90deg); }
   .working { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
   .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-text); animation: pulse 1.2s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: 0.25; } }
@@ -1252,6 +1269,7 @@
   .markdown :global(th), .markdown :global(td) { padding: 6px 10px; border: 1px solid var(--border); text-align: left; }
   .markdown :global(blockquote) { margin: 0 0 12px; padding-left: 12px; border-left: 2px solid var(--border-strong); color: var(--text-2); }
   .markdown :global(:not(pre) > code) { cursor: copy; position: relative; }
+  .markdown :global(code.path) { cursor: pointer; }
   .markdown :global(:not(pre) > code:hover) { box-shadow: 0 0 0 1px var(--acc-line); }
   .markdown :global(code.copied::after) { content: "Copiado"; position: absolute; left: 50%; bottom: calc(100% + 6px); translate: -50% 0; padding: 4px 7px; border-radius: 6px; background: var(--text); color: var(--bg); font: 500 11px/1 var(--font); white-space: nowrap; pointer-events: none; animation: tip 1.2s var(--ease) forwards; }
   @keyframes tip { 0% { opacity: 0; transform: translateY(4px); } 15%, 75% { opacity: 1; transform: none; } 100% { opacity: 0; } }

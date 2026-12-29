@@ -4,7 +4,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { CodeScope } from "./state/logins.svelte";
 import type {
-  Account, AccountConnector, Agent, DictationEvent, ConnectorsElsewhere, JiraBoards, JiraIssueList, JiraTaskBrief, SubagentStep, AgentDraft, ChatEvent, Connector, Conversation, FileEntry, FileView, FlagKey, Flags, HistSession, HistoryStatus,
+  Account, AccountConnector, Agent, DictationEvent, ConnectorsElsewhere, JiraBoards, JiraIssueList, JiraTaskBrief, SubagentStep, AgentDraft, ChatEvent, CiRun, Connector, Conversation, FileEntry, FileView, FlagKey, Flags, HistSession, HistoryStatus,
   Delivery, GitInfo, MemoryFile, Message, MessageHit, ModelOption, PipelineConfig, PipelineDetail, PipelineMetrics, PipelineRun, PipelineStatus, ReviewPick, TierModels, PastedImage, BotLook, OfficeLooks, PluginListing, Project, ProjectFile, Provider, ProviderInfo, Task, TaskForm, ServerListing, ServerPage, Skill, Switch, UsageLimit, UsageReport, WorkspaceStatus,
 } from "./types";
 
@@ -166,6 +166,8 @@ export const api = {
   workspaceDiff: (conversationId: string, path: string) => invoke<string>("workspace_diff", { conversationId, path }),
   workspaceCommit: (conversationId: string, message: string) =>
     invoke<void>("workspace_commit", { conversationId, message }),
+  workspaceCiRun: (conversationId: string, runId: string, repo: string | null) =>
+    invoke<CiRun>("workspace_ci_run", { conversationId, runId, repo }),
 
   terminalOpen: (conversationId: string, cols: number, rows: number) =>
     invoke<string>("terminal_open", { conversationId, cols, rows }),

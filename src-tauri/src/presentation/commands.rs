@@ -14,6 +14,7 @@ use crate::application::{
 use crate::domain::{
     office::{BotLook, OfficeLooks},
     account::{Account, ModelOption, Provider, ProviderInfo, UsageLimit},
+    ci::CiRun,
     chat::{needs_user, Attachment, AttachmentKind, Conversation, Message, PermissionDecision, Switch},
     extension::{AccountConnector, Agent, AgentDraft, Connector},
     jira::{JiraBoards, JiraIssueList, JiraTaskBrief},
@@ -609,6 +610,11 @@ pub fn workspace_diff(app: App<'_>, conversation_id: String, path: String) -> Ap
 #[tauri::command(async)]
 pub fn workspace_commit(app: App<'_>, conversation_id: String, message: String) -> AppResult<()> {
     app.workspace.commit(&conversation_id, &message)
+}
+
+#[tauri::command(async)]
+pub fn workspace_ci_run(app: App<'_>, conversation_id: String, run_id: String, repo: Option<String>) -> AppResult<CiRun> {
+    app.workspace.ci_run(&conversation_id, &run_id, repo.as_deref())
 }
 
 // ---- terminal integrado
