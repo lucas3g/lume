@@ -19,6 +19,7 @@
   import HistoryView from "$lib/views/HistoryView.svelte";
   import TasksView from "$lib/views/TasksView.svelte";
   import PipelinesView from "$lib/views/PipelinesView.svelte";
+  import TeamView from "$lib/views/TeamView.svelte";
   import SettingsView from "$lib/views/SettingsView.svelte";
   import UsageView from "$lib/views/UsageView.svelte";
   import { loadModels } from "$lib/state/models.svelte";
@@ -89,6 +90,8 @@
       <PipelinesView onnavigate={(v) => (view = v)} />
     {:else if view === "tasks"}
       <TasksView onnavigate={(v) => (view = v)} />
+    {:else if view === "team"}
+      <TeamView />
     {:else if view === "settings"}
       <SettingsView />
     {:else if view === "usage"}

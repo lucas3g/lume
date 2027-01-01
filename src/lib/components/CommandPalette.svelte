@@ -22,6 +22,7 @@
   const VIEWS: { id: View; label: string }[] = [
     { id: "chat", label: "Conversas" },
     { id: "pipelines", label: "Esteira de bots" },
+    { id: "team", label: "Time do chat" },
     { id: "usage", label: "Uso e custo" },
     { id: "accounts", label: "Contas" },
     { id: "tasks", label: "Tarefas agendadas" },

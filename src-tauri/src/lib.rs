@@ -124,6 +124,8 @@ pub fn run() {
             commands::save_pipeline_default_template,
             commands::pipeline_models,
             commands::save_pipeline_models,
+            commands::team_config,
+            commands::save_team_config,
             commands::office_looks,
             commands::save_office_looks,
             commands::draft_bot_look,

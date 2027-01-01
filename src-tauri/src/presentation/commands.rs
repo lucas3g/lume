@@ -9,6 +9,7 @@ use crate::application::{
     prefs,
     store::ServerPage,
     tasks::TaskInput,
+    team,
     AppError, AppResult,
 };
 use crate::domain::{
@@ -23,6 +24,7 @@ use crate::domain::{
     project::{GitInfo, MemoryFile, Project, ProjectFile},
     schedule::{Repeat, Task},
     store::{PluginListing, ServerListing},
+    team::TeamConfig,
     workspace::{FileEntry, FileView, WorkspaceStatus},
 };
 use serde::{Deserialize, Serialize};
@@ -233,7 +235,7 @@ pub fn send_message(
         .into_iter()
         .map(|i| Attachment { name: i.name, kind: AttachmentKind::Image, media_type: i.media_type, data: i.data })
         .collect();
-    if !app.spawn_turn(conversation_id, text, attachments, pasted) {
+    if !app.spawn_turn(conversation_id, text, attachments, pasted, true) {
         return Err(AppError("Aguarde a resposta em andamento.".into()));
     }
     Ok(())
@@ -850,6 +852,17 @@ pub async fn cli_models(app: App<'_>, provider: Provider) -> AppResult<Vec<Model
 #[tauri::command]
 pub fn save_pipeline_models(app: App<'_>, models: TierModels) -> AppResult<TierModels> {
     app.pipelines.save_models(models)
+}
+
+/// Time do chat: quem está ligado, modelo, esforço e instruções de cada bot.
+#[tauri::command]
+pub fn team_config(app: App<'_>) -> TeamConfig {
+    team::load_config(&*app.settings)
+}
+
+#[tauri::command]
+pub fn save_team_config(app: App<'_>, config: TeamConfig) -> AppResult<TeamConfig> {
+    team::save_config(&*app.settings, config)
 }
 
 /// Visual dos bonecos do escritório, por papel.

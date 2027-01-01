@@ -8,7 +8,7 @@ use super::{
     projects::NEW_SESSION_TITLE,
     ports::{
         AccountRepository, ChatEngine, Clock, ConnectorRepository, ConversationRepository, EventSink, FileLoader,
-        Settings, SkillRepository, SwitchLog,
+        Settings, SkillRepository, SwitchLog, VersionControl,
     },
     stall::{resume_prompt, Watch, MAX_STALLS},
     turn_setup::{PrepareTurn, LANGUAGE_GUIDE},
@@ -20,8 +20,9 @@ use crate::domain::{
     workspace::context_percent,
     chat::{
         tool_message, Attachment, APP_NOTE_CLOSE, APP_NOTE_OPEN, Conversation, Injection, PermissionDecision, SubagentStep, TokenUsage, TurnEnd, TurnEvent, TurnRequest, ROLE_ASSISTANT, ROLE_NOTICE,
-        ROLE_TOOL, ROLE_USER, ARTIFACT_TOOL, artifact_reads_only,
+        ROLE_TOOL, ROLE_USER, ARTIFACT_TOOL, TOOL_EXIT_PLAN, artifact_reads_only,
     },
+    team::{without_verdict, Member, MemberConfig},
 };
 use std::{collections::{HashMap, HashSet}, sync::Arc};
 use tokio::sync::mpsc;
@@ -44,6 +45,8 @@ const STALE_SESSION_CONTEXT_PERCENT: i64 = 30;
 const STALE_SESSION_NOTICE: &str = "A conversa estava parada há mais de uma hora com o contexto grande: para não reprocessar tudo, o Lume abriu uma sessão nova com o diálogo até aqui. O agente pode precisar reler arquivos.";
 const RULES_PREFIX: &str = "rules_sent:";
 const KNOWLEDGE_PREFIX: &str = "knowledge_sent:";
+/// Pareceres do time do chat que a sessão da conversa ainda não conhece: vão com a próxima mensagem.
+pub(super) const TEAM_REPORTS_PREFIX: &str = "team_reports:";
 
 pub struct SendMessage {
     pub accounts: Arc<dyn AccountRepository>,
@@ -57,12 +60,37 @@ pub struct SendMessage {
     pub files: Arc<dyn FileLoader>,
     pub events: Arc<dyn EventSink>,
     pub clock: Arc<dyn Clock>,
+    /// O time do chat vê pelo git o que mudou na pasta.
+    pub vcs: Arc<dyn VersionControl>,
     /// Turnos parados no limite de todas as contas, para continuar quando uma voltar.
     pub parked: Arc<ParkedTurns>,
 }
 
 /// Aviso gravado na conversa quando o app retoma sozinho um turno que parou no limite.
 const RESUMED_NOTICE: &str = "Uma conta voltou: o Lume continuou o pedido que tinha parado no limite.";
+
+/// A etapa de um bot do time do chat dentro do turno.
+pub(super) struct TeamStep {
+    pub member: Member,
+    pub config: MemberConfig,
+    /// O que o bot recebe; a mensagem gravada na conversa continua sendo a do usuário.
+    pub prompt: String,
+    /// Esta etapa entrega a mensagem do usuário; nas seguintes, a sessão já a tem.
+    pub first: bool,
+}
+
+/// Como acabou um turno (ou a etapa de um bot do time).
+#[derive(Debug, PartialEq)]
+pub(super) enum Ended {
+    /// Resposta completa. Quem chamou avisa a interface: pode haver outra etapa.
+    Done(String),
+    /// O usuário aprovou o plano do Planejador.
+    PlanApproved,
+    /// Espera uma conta voltar; o app retoma daqui.
+    Parked,
+    /// Acabou sem resposta (erro, cancelado); a interface já sabe.
+    Stopped,
+}
 
 /// O que o turno produziu e ainda não foi gravado na conversa.
 #[derive(Default)]
@@ -85,6 +113,8 @@ struct Journal {
     /// Chamadas ao modelo terminadas depois do último acumulado; viram gasto (sem preço) se o
     /// processo acabar sem informar o acumulado (cancelado, travado, morto).
     uncounted: TokenUsage,
+    /// Sessão própria de um bot do time: o contexto dela não é o da conversa.
+    own_session: bool,
 }
 
 impl Journal {
@@ -125,16 +155,25 @@ impl SendMessage {
         text: &str,
         attachment_paths: &[String],
         pasted: Vec<Attachment>,
-        control: TurnControl,
+        mut control: TurnControl,
     ) -> AppResult<()> {
         // Escrever de novo é assumir a conversa: o turno parado no limite não volta sozinho depois.
         self.parked.take(conversation_id)?;
-        self.execute_turn(conversation_id, text, attachment_paths, pasted, control, true, None).await
+        let ended = self.execute_turn(conversation_id, text, attachment_paths, pasted, &mut control, true, None, None).await?;
+        self.announce_end(conversation_id, ended);
+        Ok(())
+    }
+
+    /// Avisa a interface que a resposta está completa (os outros fins já foram avisados).
+    pub(super) fn announce_end(&self, conversation_id: &str, ended: Ended) {
+        if let Ended::Done(text) = ended {
+            self.emit(conversation_id, ChatEvent::Done { text });
+        }
     }
 
     /// Continua o turno que parou com todas as contas no limite, sem gravar a pergunta de novo.
     /// Sem turno parado na conversa, não faz nada.
-    pub async fn resume(&self, conversation_id: &str, control: TurnControl) -> AppResult<()> {
+    pub async fn resume(&self, conversation_id: &str, mut control: TurnControl) -> AppResult<()> {
         let Some(parked) = self.parked.take(conversation_id)? else { return Ok(()) };
         let messages = self.conversations.messages(conversation_id)?;
         // A pergunta que começou o turno; as mandadas no meio dele (também do usuário) vêm depois.
@@ -158,40 +197,62 @@ impl SendMessage {
         self.conversations.add_message(conversation_id, ROLE_NOTICE, RESUMED_NOTICE, None, None)?;
         self.emit(conversation_id, ChatEvent::Notice { text: RESUMED_NOTICE.into() });
         let text = asked.content.clone();
-        self.execute_turn(conversation_id, &text, &[], attachments, control, true, Some((parked.continuing, Some(asked.id)))).await
+        if let Some(progress) = self.team_progress(conversation_id) {
+            return self.run_team(conversation_id, progress, &text, &[], attachments, Some((parked.continuing, Some(asked.id))), control).await;
+        }
+        let ended = self.execute_turn(conversation_id, &text, &[], attachments, &mut control, true, Some((parked.continuing, Some(asked.id))), None).await?;
+        self.announce_end(conversation_id, ended);
+        Ok(())
     }
 
     /// Turno de uma etapa da esteira: as imagens do pedido já ficam guardadas com a execução,
     /// então a mensagem registra só os nomes delas, sem copiar o conteúdo a cada etapa.
-    pub async fn execute_stage(&self, conversation_id: &str, text: &str, images: Vec<Attachment>, control: TurnControl) -> AppResult<()> {
-        self.execute_turn(conversation_id, text, &[], images, control, false, None).await
+    pub async fn execute_stage(&self, conversation_id: &str, text: &str, images: Vec<Attachment>, mut control: TurnControl) -> AppResult<()> {
+        let ended = self.execute_turn(conversation_id, text, &[], images, &mut control, false, None, None).await?;
+        self.announce_end(conversation_id, ended);
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn execute_turn(
+    pub(super) async fn execute_turn(
         &self,
         conversation_id: &str,
         text: &str,
         attachment_paths: &[String],
         pasted: Vec<Attachment>,
-        mut control: TurnControl,
+        control: &mut TurnControl,
         keep_image_data: bool,
         // Retomada de um turno parado no limite (a pergunta já está gravada): se uma conta já tinha
         // trabalhado nele e qual mensagem o começou.
         resuming: Option<(bool, Option<i64>)>,
-    ) -> AppResult<()> {
+        // Etapa de um bot do time do chat; sem ela, é um turno comum.
+        step: Option<&TeamStep>,
+    ) -> AppResult<Ended> {
+        let own_session = step.is_some_and(|s| s.member.has_own_session());
         let conversation = self
             .conversations
             .get(conversation_id)?
             .ok_or_else(|| AppError("Conversa não encontrada.".into()))?;
-        let mut attachments = attachment_paths.iter().map(|p| self.files.load(p)).collect::<AppResult<Vec<_>>>()?;
+        let loaded = attachment_paths.iter().map(|p| self.files.load(p));
+        let mut attachments = match step {
+            // A mensagem já foi entregue: um arquivo que sumiu desde então (o próprio time pode tê-lo movido) fica de fora.
+            Some(step) if !step.first => loaded.flatten().collect(),
+            _ => loaded.collect::<AppResult<Vec<_>>>()?,
+        };
         let meta = user_meta(&attachments, attachment_paths, &pasted, keep_image_data);
         attachments.extend(pasted);
         let title = match resuming {
             Some(_) => conversation.title.clone(),
             None => self.store_user_message(&conversation, text, meta.as_deref())?,
         };
-        let setup = self.prepare.prepare(&conversation, text)?;
+        let mut setup = self.prepare.prepare(&conversation, text)?;
+        if let Some(step) = step {
+            self.announce_member(conversation_id, step.member)?;
+            setup.take_step(step.member, &step.config);
+        }
+        let message = text;
+        // O que o bot recebe: no turno comum, a própria mensagem.
+        let text = step.map_or(text, |s| s.prompt.as_str());
         let provider_models = conversation.provider_models.clone();
         let context_meta = self.announce_context(conversation_id, &setup.context_titles);
         let messages = self.conversations.messages(conversation_id)?;
@@ -207,7 +268,7 @@ impl SendMessage {
         let mut previous: Option<(Account, Handoff)> = None;
         // Sessão em que o turno roda. Se uma conta para no meio do trabalho, a seguinte (do mesmo
         // serviço) continua a sessão dela em vez de refazer o pedido: as transcrições são compartilhadas.
-        let mut session = conversation.cli_session_id.clone();
+        let mut session = conversation.cli_session_id.clone().filter(|_| !own_session);
         let mut session_provider = conversation.session_provider;
         let mut continuing = resuming.is_some_and(|(c, _)| c);
         // O vigia interrompeu a última tentativa: o que travou, para avisar o agente ao continuar.
@@ -228,6 +289,7 @@ impl SendMessage {
             .last()
             .map(|m| m.created_at);
         if keep_image_data
+            && step.is_none_or(|s| s.first)
             && !continuing
             && session.is_some()
             && conversation.context_percent.unwrap_or(0) >= STALE_SESSION_CONTEXT_PERCENT
@@ -249,9 +311,16 @@ impl SendMessage {
                 let changed = self.settings.text(&key).unwrap_or_default() != print;
                 (key, print, changed)
             });
+        let reports_key = format!("{TEAM_REPORTS_PREFIX}{conversation_id}");
+        let reports = self.settings.text(&reports_key).filter(|r| !r.is_empty());
         let [rules_changed, knowledge_changed] = [standing[0].2, standing[1].2];
         // A sessão gravou a mensagem (e o que foi junto); falhar aqui só faz reenviar.
         let remember_standing = || {
+            // A sessão própria de um bot não é a da conversa.
+            if own_session {
+                return;
+            }
+            let _ = self.settings.set_text(&reports_key, "");
             for (key, print, _) in &standing {
                 let _ = self.settings.set_text(key, print);
             }
@@ -269,15 +338,15 @@ impl SendMessage {
                         let resumes = self.settings.flag(flags::RESUME_ON_RESET, true);
                         if resumes {
                             // O trabalho já feito fica na sessão da conversa: a retomada continua dela.
-                            if continuing && let Some(id) = &session {
+                            if !own_session && continuing && let Some(id) = &session {
                                 self.conversations.update(conversation_id, None, Some(id), None)?;
                                 self.conversations.set_session_provider(conversation_id, session_provider)?;
                             }
                             // Só o turno de uma etapa da esteira não guarda o conteúdo das imagens.
-                            self.parked.park(conversation_id, Parked { resets_at, continuing, stage: !keep_image_data, message_id: asked_id })?;
+                            self.parked.park(conversation_id, Parked { resets_at, continuing: continuing && !own_session, stage: !keep_image_data, message_id: asked_id })?;
                         }
                         self.emit(conversation_id, ChatEvent::Exhausted { resets_at, resumes });
-                        return Ok(());
+                        return Ok(if resumes { Ended::Parked } else { Ended::Stopped });
                     };
                     if let Some((from, reason)) = previous.take() {
                         self.announce_switch(conversation_id, &title, &from, &account, reason)?;
@@ -301,7 +370,7 @@ impl SendMessage {
                 session_lost = false;
             }
             let foreign_session = session_lost || (session.is_some() && session_provider != account.provider);
-            let extra_system = if foreign_session {
+            let extra_system = if foreign_session && !own_session {
                 let sections = [setup.extra_system.clone(), self.prepare.dialogue(&conversation)?];
                 Some(sections.into_iter().flatten().collect::<Vec<_>>().join("\n\n")).filter(|s| !s.is_empty())
             } else {
@@ -314,18 +383,21 @@ impl SendMessage {
                 let notice = format!("A conta {} não pode continuar a sessão; os agentes em segundo plano não terminaram.", account.name);
                 self.conversations.add_message(conversation_id, ROLE_NOTICE, &notice, None, None)?;
                 self.emit(conversation_id, ChatEvent::Notice { text: notice });
-                self.emit(conversation_id, ChatEvent::Done { text: String::new() });
-                return Ok(());
+                return Ok(Ended::Done(String::new()));
             }
             let prompt = match &resume {
                 Some(_) if carry_on && stall_note.is_some() => resume_prompt(stall_note.as_deref().unwrap_or_default()),
                 Some(_) if carry_on && background_left => CONTINUE_BACKGROUND_PROMPT.to_owned(),
                 Some(_) if carry_on => CONTINUE_PROMPT.to_owned(),
+                Some(_) if own_session => text.to_owned(),
                 Some(_) => resumed_prompt(
                     rules_changed.then(|| setup.rules.as_deref().unwrap_or_default()),
                     knowledge_changed.then(|| setup.knowledge.as_deref().unwrap_or_default()),
+                    reports.as_deref(),
                     text,
                 ),
+                // A sessão que recebeu o pedido não serve aqui, e o diálogo pode vir sem ele: vai de novo.
+                None if !own_session && step.is_some_and(|s| !s.first) => format!("{text}\n\n{message}"),
                 None => text.to_owned(),
             };
             let request = TurnRequest {
@@ -335,8 +407,14 @@ impl SendMessage {
                 model: model_for(account.provider, &setup.model, &provider_models),
                 resume,
                 prompt,
-                // Continuando a sessão, os anexos já estão nela.
-                attachments: if carry_on { vec![] } else { attachments.clone() },
+                // Continuando a sessão, os anexos já estão nela (os que vão só pelo caminho continuam precisando da pasta).
+                attachments: if carry_on {
+                    vec![]
+                } else if step.is_some_and(|s| !s.first) && session.is_some() && !foreign_session {
+                    attachments.iter().filter(|a| a.kind == crate::domain::chat::AttachmentKind::Reference).cloned().collect()
+                } else {
+                    attachments.clone()
+                },
                 extra_system,
                 tools: setup.tools.clone(),
                 effort: setup.effort.clone(),
@@ -346,7 +424,8 @@ impl SendMessage {
                 design: setup.design,
                 account_connectors: setup.account_connectors,
                 background_tasks: setup.background_tasks,
-                chat: !conversation.is_agent(),
+                // No Codex, que não pede autorização, quem só lê roda como a conversa comum: sem escrever.
+                chat: !conversation.is_agent() || step.is_some_and(|s| s.member.only_reads()),
                 denied_skills: setup.denied_skills.clone(),
                 denied_tools: setup.denied_tools.clone(),
                 mcp_config: setup.mcp_config.clone(),
@@ -355,7 +434,7 @@ impl SendMessage {
                 mcp_servers: setup.mcp_servers.clone(),
             };
             stall_note = None;
-            let mut journal = Journal::default();
+            let mut journal = Journal { own_session, ..Default::default() };
             // As suas respostas passam pelo vigia a caminho do motor: ele sabe quando você respondeu.
             // As aprovações do próprio app vão direto.
             let (relay, relayed) = mpsc::unbounded_channel();
@@ -367,6 +446,10 @@ impl SendMessage {
             let watch = std::sync::Mutex::new(Watch::new(tokio::time::Instant::now()));
             let cancel = control.cancel.clone();
             let mut stalled: Option<String> = None;
+            let mut plan_approved = false;
+            // Mensagens mandadas agora são para o agente da conversa, não para o bot que só confere:
+            // recusadas, esperam a vez na fila.
+            let mut refused = own_session.then(|| std::mem::replace(&mut control.injections, mpsc::unbounded_channel().1));
             let end = {
                 let mut listen = |event: &TurnEvent| {
                     // Fora da esteira, criar ou alterar um artifact passa por você, a não ser no modo de aceitar
@@ -379,14 +462,21 @@ impl SendMessage {
                     if let Ok(mut w) = watch.lock() {
                         w.see(event, asks_you, tokio::time::Instant::now());
                     }
+                    // O Planejador para quando você aprova o plano: quem o executa é o Implementador.
+                    let hands_over = step.is_some_and(|s| s.member == Member::Planner)
+                        && matches!(event, TurnEvent::ToolResult { id, is_error: false, .. } if journal.calls.get(id).is_some_and(|(name, _)| name == TOOL_EXIT_PLAN));
                     match event {
                         TurnEvent::Permission { request_id, .. } if approved => {
                             let _ = answer.send(PermissionDecision::new(request_id, true));
                         }
                         _ => self.forward(conversation_id, &account, &mut journal, &pending_users, event),
                     }
+                    if hands_over {
+                        plan_approved = true;
+                        cancel.notify_one();
+                    }
                 };
-                let turn = self.engine.run_turn(&request, &mut control, &mut listen);
+                let turn = self.engine.run_turn(&request, control, &mut listen);
                 tokio::pin!(turn);
                 loop {
                     // Confere de novo daqui a pouco mesmo com prazo mais longe: um evento novo pode
@@ -409,13 +499,32 @@ impl SendMessage {
                                 cancel.notify_one();
                             }
                         }
+                        Some((_, ack)) = async { refused.as_mut()?.recv().await }, if own_session => {
+                            let _ = ack.send(false);
+                        }
                     }
                 }
             };
+            if let Some(injections) = refused {
+                control.injections = injections;
+            }
             control.decisions = yours;
             // O processo acabou sem informar o gasto das últimas chamadas: grava o que elas somaram, sem preço.
             if journal.uncounted.total() > 0 {
                 let _ = self.conversations.add_usage(conversation_id, Some(&account.id), &journal.uncounted);
+            }
+
+            if plan_approved {
+                // O motor pode ter acabado sozinho antes do aviso: ele não pode cancelar a próxima etapa.
+                let _ = tokio::time::timeout(std::time::Duration::ZERO, cancel.notified()).await;
+                self.record_segment(conversation_id, &account.id, &mut journal);
+                self.record_unanswered_calls(conversation_id, &account.id, &mut journal);
+                remember_standing();
+                if let Some(id) = journal.session.as_deref().or(session.as_deref()) {
+                    self.conversations.update(conversation_id, None, Some(id), None)?;
+                    self.conversations.set_session_provider(conversation_id, account.provider)?;
+                }
+                return Ok(Ended::PlanApproved);
             }
 
             // Interrompido pelo vigia: grava o que veio, avisa e continua a mesma sessão na mesma conta.
@@ -451,22 +560,24 @@ impl SendMessage {
                 TurnEnd::Done { session_id, text } => {
                     self.record_unanswered_calls(conversation_id, &account.id, &mut journal);
                     let text = journal.closing_text(text);
-                    if !text.trim().is_empty() {
+                    let shown = if step.is_some_and(|s| s.member.gives_verdict()) { without_verdict(&text) } else { text.clone() };
+                    if !shown.trim().is_empty() {
                         self.conversations.add_message(
                             conversation_id,
                             ROLE_ASSISTANT,
-                            &text,
+                            &shown,
                             Some(&account.id),
                             context_meta.as_deref(),
                         )?;
                     }
-                    self.conversations.update(conversation_id, None, session_id.as_deref(), None)?;
-                    remember_standing();
-                    if session_id.is_some() {
-                        self.conversations.set_session_provider(conversation_id, account.provider)?;
+                    if !own_session {
+                        self.conversations.update(conversation_id, None, session_id.as_deref(), None)?;
+                        remember_standing();
+                        if session_id.is_some() {
+                            self.conversations.set_session_provider(conversation_id, account.provider)?;
+                        }
                     }
-                    self.emit(conversation_id, ChatEvent::Done { text });
-                    return Ok(());
+                    return Ok(Ended::Done(text));
                 }
                 TurnEnd::Limited { resets_at } => {
                     let until = resets_at.unwrap_or(now + DEFAULT_LIMIT_SECONDS);
@@ -478,8 +589,7 @@ impl SendMessage {
                         let notice = format!("A conta {} atingiu o limite antes de os agentes em segundo plano terminarem.", account.name);
                         self.conversations.add_message(conversation_id, ROLE_NOTICE, &notice, None, None)?;
                         self.emit(conversation_id, ChatEvent::Notice { text: notice });
-                        self.emit(conversation_id, ChatEvent::Done { text: String::new() });
-                        return Ok(());
+                        return Ok(Ended::Done(String::new()));
                     }
                     if !self.settings.flag(flags::AUTO_SWITCH, true) {
                         let message = format!(
@@ -487,7 +597,7 @@ impl SendMessage {
                             account.name
                         );
                         self.emit(conversation_id, ChatEvent::Error { message });
-                        return Ok(());
+                        return Ok(Ended::Stopped);
                     }
                     keep_session(&journal, &account, &mut session, &mut session_provider, &mut continuing);
                     previous = Some((account, Handoff::Limit));
@@ -508,19 +618,19 @@ impl SendMessage {
                 }
                 TurnEnd::Failed(message) => {
                     self.emit(conversation_id, ChatEvent::Error { message });
-                    return Ok(());
+                    return Ok(Ended::Stopped);
                 }
                 TurnEnd::Cancelled => {
                     remember_standing();
                     self.record_segment(conversation_id, &account.id, &mut journal);
                     self.emit(conversation_id, ChatEvent::Cancelled);
-                    return Ok(());
+                    return Ok(Ended::Stopped);
                 }
             }
         }
     }
 
-    fn emit(&self, conversation_id: &str, event: ChatEvent) {
+    pub(super) fn emit(&self, conversation_id: &str, event: ChatEvent) {
         self.events.chat(conversation_id, event);
     }
 
@@ -675,7 +785,7 @@ impl SendMessage {
                 self.record_unanswered_calls(conversation_id, account_id, journal);
                 self.record_segment(conversation_id, account_id, journal);
                 // A sessão fica guardada já: parar os agentes ou fechar o app não a perde.
-                if let Some(session) = &journal.session {
+                if let Some(session) = journal.session.as_ref().filter(|_| !journal.own_session) {
                     let _ = self.conversations.update(conversation_id, None, Some(session), None);
                     let _ = self.conversations.set_session_provider(conversation_id, account.provider);
                 }
@@ -691,6 +801,7 @@ impl SendMessage {
                     self.events.accounts_changed();
                 }
             }
+            TurnEvent::Context { .. } if journal.own_session => {}
             TurnEvent::Context { used_tokens, window_tokens } => {
                 if let Some(percent) = context_percent(*used_tokens, *window_tokens) {
                     let _ = self.conversations.set_context_percent(conversation_id, percent);
@@ -776,7 +887,7 @@ fn fingerprint(standing: Option<&str>) -> String {
 /// Mensagem de uma sessão retomada, com um aviso do aplicativo na frente. O CLI ignora o prompt de
 /// sistema ao retomar: o idioma vai sempre, e das instruções e do conhecimento só o que mudou
 /// depois que a sessão abriu.
-fn resumed_prompt(rules: Option<&str>, knowledge: Option<&str>, text: &str) -> String {
+fn resumed_prompt(rules: Option<&str>, knowledge: Option<&str>, reports: Option<&str>, text: &str) -> String {
     let mut note = format!("{LANGUAGE_GUIDE}\n");
     if let Some(rules) = rules {
         let rules = if rules.is_empty() { "Nenhuma instrução de projeto ou de agente está em vigor." } else { rules };
@@ -791,6 +902,9 @@ fn resumed_prompt(rules: Option<&str>, knowledge: Option<&str>, text: &str) -> S
             "Os arquivos de conhecimento do projeto mudaram; esta lista substitui a anterior e o que já foi lido deles \
              pode estar desatualizado:\n{knowledge}\n"
         ));
+    }
+    if let Some(reports) = reports {
+        note.push_str(&format!("{reports}\n"));
     }
     format!("{APP_NOTE_OPEN}\n{note}{APP_NOTE_CLOSE}\n\n{text}")
 }
@@ -810,7 +924,7 @@ fn is_missing_session(message: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
 
     #[test]
     fn stage_turns_record_only_the_image_names() {
@@ -833,7 +947,7 @@ mod tests {
     use crate::application::fakes::*;
     use crate::domain::{account::{sample, Provider}, chat::{AttachmentKind, RateInfo, TokenUsage, TurnRequest}, history::Snippet};
 
-    fn use_case(world: &World, engine: ScriptedEngine) -> SendMessage {
+    pub(in crate::application) fn use_case(world: &World, engine: ScriptedEngine) -> SendMessage {
         SendMessage {
             accounts: world.store.clone(),
             conversations: world.store.clone(),
@@ -855,6 +969,7 @@ mod tests {
             events: world.events.clone(),
             files: Arc::new(FakeFiles(vec![Attachment::text("nota.md", "conteúdo")])),
             clock: Arc::new(FixedClock(1000)),
+            vcs: Arc::new(FakeVcs::default()),
             parked: Arc::new(ParkedTurns::new(world.store.clone())),
         }
     }

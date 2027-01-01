@@ -18,6 +18,7 @@ pub mod send_message;
 mod stall;
 pub mod store;
 pub mod tasks;
+pub mod team;
 pub mod terminal;
 pub mod turn_setup;
 pub mod usage;
@@ -70,6 +71,8 @@ pub mod prefs {
     pub const PROJECT_ORDERS: [&str; 3] = ["recent", "name", "created"];
     /// Modelo de cada nível em cada serviço para a esteira de bots (JSON de `TierModels`).
     pub const PIPELINE_MODELS: &str = "pipeline_models";
+    /// Time do chat: quem está ligado, modelo, esforço e instruções de cada bot (JSON de `TeamConfig`).
+    pub const TEAM: &str = "chat_team";
     /// Visual dos bonecos do escritório, por papel (JSON de `OfficeLooks`).
     pub const OFFICE_LOOKS: &str = "office_looks";
     /// Como a execução aberta da esteira aparece: "track" (trilha de cartões) ou "office" (escritório em pixel art).
@@ -106,6 +109,8 @@ pub enum ChatEvent {
     Permission { request_id: String, tool: String, input: String, description: String },
     /// O agente desistiu do pedido de autorização: ele sai da tela.
     PermissionCancelled { request_id: String },
+    /// Outro bot do time assumiu a conversa, no mesmo turno.
+    Member { member: crate::domain::team::Member },
     /// Descarta o texto parcial: o turno será refeito em outra conta.
     Reset,
     Notice { text: String },

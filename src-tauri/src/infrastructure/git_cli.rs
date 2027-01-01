@@ -169,7 +169,8 @@ impl VersionControl for GitCli {
     }
 
     fn diff_between(&self, root: &str, from: &str, to: &str) -> AppResult<String> {
-        git_or_error(root, &["diff", from, to])
+        // Caminhos a partir da pasta aberta, que pode ser só uma parte do repositório.
+        git_or_error(root, &["diff", "--relative", from, to])
     }
 
     fn commit(&self, root: &str, message: &str) -> AppResult<()> {
@@ -488,6 +489,8 @@ mod tests {
         // O git do Windows (ex.: o do GitHub Actions) vem com autocrlf ligado e reescreveria os arquivos com \r\n.
         git(&root, &["config", "core.autocrlf", "false"]).unwrap();
         fs::write(dir.join("a.txt"), "um\n").unwrap();
+        fs::create_dir(dir.join("sub")).unwrap();
+        fs::write(dir.join("sub/b.txt"), "b\n").unwrap();
         GitCli.commit(&root, "Primeiro").unwrap();
 
         fs::write(dir.join("a.txt"), "um\ndois\n").unwrap();
@@ -502,6 +505,10 @@ mod tests {
         assert!(delta.contains("+três") && delta.contains("+novo"), "{delta}");
         assert!(!delta.contains("+dois"), "o que já estava na primeira foto não aparece");
         assert!(!delta.contains("grande.bin"), "arquivo novo grande não vai para o repositório");
+        fs::write(dir.join("sub/b.txt"), "b\nc\n").unwrap();
+        let sub = dir.join("sub").to_string_lossy().into_owned();
+        let third = GitCli.snapshot(&sub).unwrap();
+        assert!(GitCli.diff_between(&sub, &second, &third).unwrap().contains("diff --git a/b.txt b/b.txt"), "a partir da pasta aberta");
         let staged = git(&root, &["diff", "--cached", "--name-only"]).unwrap();
         assert_eq!(staged.trim(), "a.txt", "o índice do usuário fica como estava");
         assert!(GitCli.status(&root).files.iter().any(|f| f.path == "novo.txt" && f.status == "?"), "o arquivo novo continua fora do git");

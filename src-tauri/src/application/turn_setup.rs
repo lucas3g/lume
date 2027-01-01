@@ -13,6 +13,7 @@ use super::{
 use crate::domain::{
     chat::{transcript_prompt, Conversation, ARTIFACTS_PREFIX, NO_ACCOUNT_CONNECTORS_PREFIX, PIPELINE_STAGE_PREFIX, ROLE_NOTICE, ROLE_USER},
     pipeline::Role,
+    team::{Member, MemberConfig},
     extension::{denied_server_rules, denied_skills, mcp_setup, SCOPE_ALL, SERVER_OFF_PREFIX},
     mcp::{turn_servers, McpServer},
     history::context_prompt,
@@ -117,6 +118,29 @@ pub struct TurnSetup {
     pub allowed_tools: Vec<String>,
     /// Conectores para o ChatGPT: os do Lume e as pontes para os conectores da conta claude.ai.
     pub mcp_servers: Vec<McpServer>,
+}
+
+impl TurnSetup {
+    /// Ajusta o turno para a etapa de um bot do time do chat.
+    pub fn take_step(&mut self, member: Member, config: &MemberConfig) {
+        if !config.model.is_empty() {
+            self.model = config.model.clone();
+        }
+        if !config.effort.is_empty() {
+            self.effort = config.effort.clone();
+        }
+        if let Some(tools) = member.tools() {
+            self.tools = tools.into();
+        }
+        self.permission_mode = member.permission_mode(&self.permission_mode);
+        // Só quem atende o pedido deixa trabalho em segundo plano: o próximo bot não espera por ele.
+        self.background_tasks &= matches!(member, Member::Planner | Member::Implementer);
+        if member.has_own_session() {
+            // Sem o diálogo nem os guias do chat: o que ele precisa vai no pedido.
+            self.extra_system = Some([Some(LANGUAGE_GUIDE.to_owned()), self.rules.clone(), self.knowledge.clone()].into_iter().flatten().collect::<Vec<_>>().join("\n\n"));
+            self.design = false;
+        }
+    }
 }
 
 pub struct PrepareTurn {

@@ -133,12 +133,30 @@ export type ChatEvent = { conversation_id: string } & (
   | { kind: "permission_cancelled"; request_id: string }
   | { kind: "reset" }
   | { kind: "notice"; text: string }
+  | { kind: "member"; member: TeamMember }
   | { kind: "done"; text: string }
   | { kind: "cancelled" }
   | { kind: "exhausted"; resets_at: number | null; resumes: boolean }
   | { kind: "resumed" }
   | { kind: "error"; message: string }
 );
+
+/** Bots do time do chat, na ordem em que trabalham. */
+export type TeamMember = "analyst" | "planner" | "implementer" | "reviewer" | "qa" | "code_review";
+
+/** Como um bot do time trabalha; `model` e `effort` vazios seguem a conversa. */
+export interface TeamMemberConfig {
+  enabled: boolean;
+  model: string;
+  effort: string;
+  /** Vazio ao salvar: volta ao texto padrão do papel. */
+  instructions: string;
+}
+
+export interface TeamConfig {
+  enabled: boolean;
+  members: Record<TeamMember, TeamMemberConfig>;
+}
 
 /** Modelo que o CLI de um serviço aceita; `older` = versão anterior, em "Mais modelos". */
 export interface ModelOption {
@@ -193,7 +211,7 @@ export const MODES: { id: string; label: string; description: string; isDefault?
 ];
 
 /** Telas principais do aplicativo. */
-export type View = "chat" | "project" | "skills" | "connectors" | "history" | "accounts" | "tasks" | "pipelines" | "settings" | "usage";
+export type View = "chat" | "project" | "skills" | "connectors" | "history" | "accounts" | "tasks" | "pipelines" | "team" | "settings" | "usage";
 
 /** CI do pull request da execução: esperando, passou, corrigindo, falhou, sem checks ou parado. */
 export interface CiWatch {

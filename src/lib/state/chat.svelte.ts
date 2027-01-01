@@ -2,7 +2,7 @@
 
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorMessage } from "../api";
-import { DEFAULT_MODEL, type ChatEvent, type Conversation, type Message, type PastedImage } from "../types";
+import { DEFAULT_MODEL, type ChatEvent, type Conversation, type Message, type PastedImage, type TeamMember } from "../types";
 import { loadProjects } from "./projects.svelte";
 import { parseInput, parseToolUse, summarize, type RunningTool } from "../tools";
 import { designUrl } from "../pipeline";
@@ -25,6 +25,8 @@ export interface Turn {
   background: RunningTool[];
   /** Quando começou a sequência de ferramentas em curso (ms); texto do agente encerra a sequência. */
   toolsSince: number | null;
+  /** Bot do time do chat que está trabalhando. */
+  member: TeamMember | null;
 }
 
 /** Como terminou o último turno, quando não foi com uma resposta. */
@@ -262,7 +264,7 @@ export async function send(text: string, options: SendOptions = {}): Promise<boo
 /** Inicia o turno de uma conversa que já existe (aberta ou não). */
 async function deliver(id: string, text: string, attachments: string[], images: PastedImage[]): Promise<boolean> {
   chat.outcomes[id] = null;
-  chat.turns[id] = { text: "", status: null, account: null, context: [], waiting: false, running: [], background: [], toolsSince: null };
+  chat.turns[id] = { text: "", status: null, account: null, context: [], waiting: false, running: [], background: [], toolsSince: null, member: null };
   let sentId: number | null = null;
   if (chat.activeId === id) {
     const sent = localMessage("user", text || "Veja as imagens anexadas.");
@@ -504,7 +506,7 @@ const TOOL_LABELS: Record<string, string> = {
 };
 
 /** Eventos que indicam um turno em andamento, mesmo que iniciado por outra janela. */
-const TURN_ACTIVITY = new Set<ChatEvent["kind"]>(["resumed", "account", "context", "delta", "thinking", "subagent", "agent_step", "tool", "tool_start", "tool_task", "step", "permission", "waiting"]);
+const TURN_ACTIVITY = new Set<ChatEvent["kind"]>(["resumed", "account", "context", "delta", "thinking", "subagent", "agent_step", "tool", "tool_start", "tool_task", "step", "permission", "waiting", "member"]);
 
 /** Eventos do agente principal: um deles depois da espera significa que ele voltou a trabalhar. */
 const MAIN_ACTIVITY = new Set<ChatEvent["kind"]>(["delta", "thinking", "tool", "tool_start", "permission", "injected"]);
@@ -560,7 +562,7 @@ function takeRecorded(id: string, then?: () => void): void {
 export function handleChatEvent(event: ChatEvent): void {
   const id = event.conversation_id;
   if (!chat.turns[id] && TURN_ACTIVITY.has(event.kind)) {
-    chat.turns[id] = { text: "", status: null, account: null, context: [], waiting: false, running: [], background: [], toolsSince: null };
+    chat.turns[id] = { text: "", status: null, account: null, context: [], waiting: false, running: [], background: [], toolsSince: null, member: null };
   }
   const turn = chat.turns[id];
   if (turn?.waiting && MAIN_ACTIVITY.has(event.kind)) turn.waiting = false;
@@ -670,6 +672,24 @@ export function handleChatEvent(event: ChatEvent): void {
       break;
     case "notice":
       if (chat.activeId === id) chat.messages.push(localMessage("notice", event.text));
+      break;
+    case "member":
+      // Outro bot assumiu: a resposta do anterior e a marca da troca já estão gravadas.
+      if (turn) {
+        // Aprovar o plano encerra o processo do Planejador: os pedidos de autorização que ele ainda fazia não
+        // valem mais, e a mensagem que ele não leu volta a esperar a vez.
+        if (turn.member === "planner") {
+          delete chat.permissions[id];
+          delete chat.permissionQueue[id];
+          for (const item of chat.queued[id] ?? []) item.sending = false;
+        }
+        turn.member = event.member;
+        turn.status = null;
+        turn.running = [];
+        turn.background = [];
+        turn.toolsSince = null;
+      }
+      takeRecorded(id);
       break;
     case "done":
       void finish(id);

@@ -52,6 +52,7 @@
   import { closeSubagent, loadSubagents, openSubagent, runOf, runsOf, statusLabel, subagents } from "../state/subagents.svelte";
   import { ciWatchesOf, EXIT_PLAN, groupThread, isAgentTool, parseToolUse, planCount, summarize, touchedFiles, type ThreadBlock, type ToolUse } from "../tools";
   import { pastedImageFiles, readPastedImage } from "../paste";
+  import { isChecker, memberInfo, withoutVerdict } from "../team";
   import { DEFAULT_EFFORT, DEFAULT_MODEL, MODES, SCOPE_ALL, type Message, type PastedImage, type View } from "../types";
   import { onMount } from "svelte";
   import { dayClock, liveClock, useLiveClock } from "../state/clock.svelte";
@@ -440,6 +441,7 @@
   /** Por que uma mensagem ainda está na fila. */
   function queueNote(waitsForEnd: boolean): string {
     if (!turn) return "Na fila";
+    if (isChecker(turn.member)) return `Na fila · vai quando o ${memberInfo(turn.member)?.label} e o resto do time terminarem`;
     if (turn.waiting) return waitsForEnd ? "Este serviço só lê quando os agentes em segundo plano terminarem" : "Na fila · vai quando os agentes em segundo plano terminarem";
     return waitsForEnd ? "Este serviço só lê ao fim da resposta" : "Na fila · vai quando a resposta terminar";
   }
@@ -801,6 +803,9 @@
                 </div>
               {/if}
             </div>
+          {:else if message.role === "notice" && memberInfo(parseMeta(message).member)}
+            {@const bot = memberInfo(parseMeta(message).member)}
+            <div class="member" role="status" title={bot?.role}><span class="member-name">{bot?.label}</span><span class="member-line" aria-hidden="true"></span></div>
           {:else if message.role === "notice"}
             <div class="notice" role="status"><span></span>{message.content}<span></span></div>
           {:else}
@@ -861,7 +866,7 @@
             {#if turn.text}
               <!-- Outra conversa, outra área: a contagem de cartões já mostrados recomeça. -->
               {#key chat.activeId}
-                <div class="markdown" {@attach liveCallouts(liveText)}>{@html renderStreamingMarkdown(liveText)}</div>
+                <div class="markdown" {@attach liveCallouts(liveText)}>{@html renderStreamingMarkdown(turn.member ? withoutVerdict(liveText) : liveText)}</div>
               {/key}
             {/if}
             <!-- Com a sequência de ações à vista, ela já mostra o trabalho; aqui só o que pede atenção. -->
@@ -1229,6 +1234,9 @@
   .context { align-self: flex-start; padding: 2px 9px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; color: var(--muted); }
   .notice { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--muted); }
   .notice span { flex: 1; height: 1px; background: var(--border); }
+  .member { display: flex; align-items: center; gap: 10px; }
+  .member-name { padding: 2px 9px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); font-size: 11.5px; font-weight: 600; color: var(--text-2); }
+  .member-line { flex: 1; height: 1px; background: var(--border); }
   .alert { padding: 14px 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; border-color: var(--border-strong); }
   .alert .row-w { display: flex; flex-wrap: wrap; gap: 8px; }
   .agents { display: flex; flex-direction: column; gap: 6px; }

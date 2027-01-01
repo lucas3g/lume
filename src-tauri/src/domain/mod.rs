@@ -15,5 +15,6 @@ pub mod project;
 pub mod schedule;
 pub mod search;
 pub mod store;
+pub mod team;
 pub mod usage;
 pub mod workspace;

@@ -49,6 +49,7 @@
     { id: "skills", label: "Skills e agentes", hint: "Skills instaladas, agentes com instruções próprias e a loja de plugins", icon: "M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11" },
     { id: "connectors", label: "Conectores", hint: "Serviços e servidores MCP que o assistente pode usar", icon: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4" },
     { id: "pipelines", label: "Esteira de bots", hint: "Bots com papéis fixos resolvem tasks do Jira ou pedidos seus, com a sua aprovação do plano", icon: "M3 12h3M18 12h3M9 12h6M6 9h3v6H6zM15 9h3v6h-3zM10.5 5h3l-1.5-2zM12 5v4" },
+    { id: "team", label: "Time do chat", hint: "Bots que atendem a primeira pergunta de cada conversa: modelo, esforço e instruções de cada um", icon: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.3a3.5 3.5 0 0 1 0 6.4M18 14.2a6.5 6.5 0 0 1 3.5 5.8" },
     { id: "tasks", label: "Tarefas agendadas", hint: "Pedidos que rodam sozinhos em horários definidos", icon: "M8 3v3M16 3v3M4 8h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM9 14l2 2 4-4" },
     { id: "usage", label: "Uso e custo", hint: "Tokens gastos por dia, origem, projeto e conta, e quando cada conta esgota no ritmo atual", icon: "M4 20V10M10 20V4M16 20v-8M22 20H2" },
     { id: "history", label: "Histórico importado", hint: "Conversas antigas do Claude Code e do Claude Desktop usadas como contexto", icon: "M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" },

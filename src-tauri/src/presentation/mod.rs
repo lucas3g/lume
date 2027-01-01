@@ -297,6 +297,7 @@ impl Container {
                 files,
                 events: events.clone(),
                 clock,
+                vcs: vcs.clone(),
                 parked: parked.clone(),
             },
             parked,
@@ -317,12 +318,18 @@ const SCHEDULER_TICK: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl Container {
     /// Envia a mensagem em segundo plano; o andamento chega pelos eventos de conversa.
-    /// Devolve `false` se a conversa já tem um turno em andamento.
-    pub fn spawn_turn(self: &Arc<Self>, conversation_id: String, text: String, attachments: Vec<String>, pasted: Vec<crate::domain::chat::Attachment>) -> bool {
+    /// Devolve `false` se a conversa já tem um turno em andamento. `attended`: foi você que escreveu, e o
+    /// time do chat pode atender; numa tarefa agendada não há quem responda às perguntas dele.
+    pub fn spawn_turn(self: &Arc<Self>, conversation_id: String, text: String, attachments: Vec<String>, pasted: Vec<crate::domain::chat::Attachment>, attended: bool) -> bool {
         let Some(control) = self.running.start(&conversation_id) else { return false };
         let container = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
-            if let Err(e) = container.send_message.execute(&conversation_id, &text, &attachments, pasted, control).await {
+            let sent = if attended {
+                container.send_message.execute_team(&conversation_id, &text, &attachments, pasted, control).await
+            } else {
+                container.send_message.execute(&conversation_id, &text, &attachments, pasted, control).await
+            };
+            if let Err(e) = sent {
                 container.events.chat(&conversation_id, crate::application::ChatEvent::Error { message: e.0 });
             }
             container.running.finish(&conversation_id);
@@ -333,7 +340,7 @@ impl Container {
     /// Roda uma tarefa agora: cria a conversa da rodada e dispara o turno.
     pub fn run_task(self: &Arc<Self>, task_id: &str) -> AppResult<crate::domain::chat::Conversation> {
         let (conversation, prompt) = self.tasks.begin_run(task_id)?;
-        self.spawn_turn(conversation.id.clone(), prompt, vec![], vec![]);
+        self.spawn_turn(conversation.id.clone(), prompt, vec![], vec![], false);
         Ok(conversation)
     }
 }

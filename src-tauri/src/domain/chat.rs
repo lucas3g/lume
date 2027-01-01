@@ -9,10 +9,10 @@ pub const ROLE_USER: &str = "user";
 pub const APP_NOTE_OPEN: &str = "<lume-aviso>";
 pub const APP_NOTE_CLOSE: &str = "</lume-aviso>";
 
-/// A mensagem sem o trecho do aplicativo na frente.
+/// A mensagem sem os trechos do aplicativo na frente (uma sessão retomada pelo time do chat leva dois).
 pub fn without_app_note(text: &str) -> &str {
     match text.trim_start().strip_prefix(APP_NOTE_OPEN).and_then(|rest| rest.split_once(APP_NOTE_CLOSE)) {
-        Some((_, user)) => user.trim_start(),
+        Some((_, user)) => without_app_note(user.trim_start()),
         None => text,
     }
 }
