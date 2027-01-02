@@ -9,7 +9,8 @@
   import { connectors } from "$lib/state/connectors.svelte";
   import { loadAgents } from "$lib/state/agents.svelte";
   import { loadProjects } from "$lib/state/projects.svelte";
-  import { handleChatEvent, loadConversations, loadParked, openConversation } from "$lib/state/chat.svelte";
+  import { chat, handleChatEvent, loadConversations, loadOpenRequests, loadParked, openConversation } from "$lib/state/chat.svelte";
+  import { markSeen } from "$lib/state/marks.svelte";
   import type { View } from "$lib/types";
   import AccountsView from "$lib/views/AccountsView.svelte";
   import ChatView from "$lib/views/ChatView.svelte";
@@ -24,11 +25,18 @@
   import UsageView from "$lib/views/UsageView.svelte";
   import { loadModels } from "$lib/state/models.svelte";
   import { loadUiPrefs } from "$lib/state/ui.svelte";
-  import { handlePipelineChanged, isStageConversation, loadPipelines, loadStageMessages } from "$lib/state/pipelines.svelte";
+  import { handlePipelineChanged, isStageConversation, loadPipelines, loadStageMessages, pipelines } from "$lib/state/pipelines.svelte";
   import type { ChatEvent } from "$lib/types";
 
   let view = $state<View>("chat");
   let cliFound = $state(true);
+
+  // A conversa na tela está vista, inclusive a que termina com você nela.
+  $effect(() => {
+    if (view === "chat" && chat.activeId) markSeen(chat.activeId);
+    // Na esteira, as etapas da execução aberta são acompanhadas na própria tela dela.
+    if (view === "pipelines") for (const stage of pipelines.detail?.stages ?? []) markSeen(stage.conversation_id);
+  });
 
   onMount(() => {
     // Os conectores da conta demoram para verificar: começam a carregar já na abertura.
@@ -48,12 +56,25 @@
     void loadModels();
     // O que as etapas da esteira gravam aparece no log da tela de acompanhamento.
     const STAGE_REFRESH = new Set<ChatEvent["kind"]>(["step", "done", "waiting", "notice", "error", "exhausted", "cancelled"]);
+    // Os eventos esperam os pedidos em aberto: um pedido que acabe neste meio-tempo não volta para a tela.
+    let held: ChatEvent[] | null = [];
     const onChat = (event: ChatEvent) => {
+      if (held) {
+        held.push(event);
+        return;
+      }
       handleChatEvent(event);
       if (STAGE_REFRESH.has(event.kind) && isStageConversation(event.conversation_id)) void loadStageMessages(event.conversation_id);
     };
+    const chatEvents = api.onChat(onChat);
+    // Só depois de ouvir os eventos: um pedido que chegue neste meio-tempo não se perde.
+    void chatEvents.then(loadOpenRequests).finally(() => {
+      const events = held ?? [];
+      held = null;
+      events.forEach(onChat);
+    });
     const listeners = [
-      api.onChat(onChat),
+      chatEvents,
       api.onPipelineChanged((p) => void handlePipelineChanged(p.id)),
       api.onAccountsChanged(() => void loadAccounts()),
       api.onOpenConversation((id) => void showConversation(id)),

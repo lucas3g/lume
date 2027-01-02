@@ -1,4 +1,5 @@
-// O que o usuário marcou nas conversas: ações feitas nos cartões "Ação sua" e mensagens fixadas.
+// O que o usuário marcou nas conversas (ações feitas nos cartões "Ação sua" e mensagens fixadas) e as que
+// terminaram sem ele ver.
 // Fica guardado no aplicativo (localStorage), por conversa e mensagem.
 
 const KEY = "lume.marcas.v1";
@@ -8,16 +9,18 @@ interface Marks {
   done: Record<string, true>;
   /** "conversa:mensagem" das mensagens fixadas. */
   pins: Record<string, true>;
+  /** Conversas que terminaram enquanto você não estava nelas. */
+  unseen: Record<string, true>;
 }
 
 function load(): Marks {
   try {
     const value = JSON.parse(localStorage.getItem(KEY) ?? "null");
-    if (value && typeof value.done === "object" && typeof value.pins === "object") return value;
+    if (value && typeof value.done === "object" && typeof value.pins === "object") return { ...value, unseen: value.unseen ?? {} };
   } catch {
     // sem nada guardado, ou guardado de outro jeito: começa vazio
   }
-  return { done: {}, pins: {} };
+  return { done: {}, pins: {}, unseen: {} };
 }
 
 export const marks = $state<Marks>(load());
@@ -32,6 +35,17 @@ function save() {
 
 export const taskKey = (conversation: string, message: number, index: number) => `${conversation}:${message}:${index}`;
 const pinKey = (conversation: string, message: number) => `${conversation}:${message}`;
+
+export function markUnseen(conversation: string): void {
+  marks.unseen[conversation] = true;
+  save();
+}
+
+export function markSeen(conversation: string): void {
+  if (!marks.unseen[conversation]) return;
+  delete marks.unseen[conversation];
+  save();
+}
 
 export function toggleTask(key: string): void {
   if (marks.done[key]) delete marks.done[key];

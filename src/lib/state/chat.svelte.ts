@@ -8,6 +8,7 @@ import { parseInput, parseToolUse, summarize, type RunningTool } from "../tools"
 import { designUrl } from "../pipeline";
 import { forgetMemos } from "../memo";
 import { chimeWaiting } from "../sound";
+import { markSeen, markUnseen } from "./marks.svelte";
 import { isStageConversation } from "./pipelines.svelte";
 import { applySubagentStep, forgetSubagents, loadSubagents, settleSubagents } from "./subagents.svelte";
 
@@ -102,6 +103,11 @@ export async function loadParked(): Promise<void> {
   }
 }
 
+/** Ao abrir (ou recarregar) a tela: as perguntas e autorizações que já esperavam você nos turnos em andamento. */
+export async function loadOpenRequests(): Promise<void> {
+  for (const event of await api.listOpenRequests()) handleChatEvent(event);
+}
+
 /** A conversa parada no limite não continua mais sozinha. */
 export async function forgetParked(id: string): Promise<void> {
   await api.forgetParked(id);
@@ -131,6 +137,7 @@ export async function removeConversation(id: string): Promise<void> {
   delete chat.permissionQueue[id];
   delete chat.queued[id];
   forgetSubagents(id);
+  markSeen(id);
   if (chat.activeId === id) await openConversation(null);
   await loadConversations();
 }
@@ -494,8 +501,13 @@ async function finish(id: string, outcome: Outcome = null, continueQueue = true)
   const next = continueQueue && !outcome && !chat.turns[id] && !first?.asking ? first : undefined;
   if (next) {
     chat.queued[id] = chat.queued[id].slice(1);
-    await deliver(id, next.text, next.attachments, imagesOnly(next.images));
+    // Se ela não saiu, nenhum turno novo começou: a conversa terminou aqui.
+    if (await deliver(id, next.text, next.attachments, imagesOnly(next.images))) return;
   }
+  // Terminou (o que você parou não conta, nem o turno que o Lume ainda vai continuar): fica marcada até
+  // ser vista. Com ela na tela, a marca sai na hora (ver `+page.svelte`).
+  const resumes = outcome?.kind === "exhausted" && outcome.resumes;
+  if (continueQueue && !resumes && !chat.turns[id] && chat.conversations.some((c) => c.id === id)) markUnseen(id);
 }
 
 const TOOL_LABELS: Record<string, string> = {
@@ -637,9 +649,11 @@ export function handleChatEvent(event: ChatEvent): void {
     case "permission": {
       const request = { requestId: event.request_id, tool: event.tool, input: event.input };
       const known = chat.permissions[id]?.requestId === request.requestId || chat.permissionQueue[id]?.some((p) => p.requestId === request.requestId);
-      if (!known) chimeWaiting();
+      // Veio pelo evento e também na lista de quando a tela carregou.
+      if (known) break;
+      chimeWaiting();
       // Já há um pedido na tela: este espera a vez, em vez de tomar o lugar dele.
-      if (chat.permissions[id] && chat.permissions[id].requestId !== request.requestId) {
+      if (chat.permissions[id]) {
         chat.permissionQueue[id] = [...(chat.permissionQueue[id] ?? []), request];
       } else {
         chat.permissions[id] = request;
@@ -676,11 +690,12 @@ export function handleChatEvent(event: ChatEvent): void {
     case "member":
       // Outro bot assumiu: a resposta do anterior e a marca da troca já estão gravadas.
       if (turn) {
-        // Aprovar o plano encerra o processo do Planejador: os pedidos de autorização que ele ainda fazia não
-        // valem mais, e a mensagem que ele não leu volta a esperar a vez.
+        // O processo do anterior acabou: os pedidos de autorização que ele ainda fazia não valem mais (a tela
+        // recarregada no meio do turno não sabe quem ele era).
+        delete chat.permissions[id];
+        delete chat.permissionQueue[id];
+        // Aprovar o plano encerra o Planejador: a mensagem que ele não leu volta a esperar a vez.
         if (turn.member === "planner") {
-          delete chat.permissions[id];
-          delete chat.permissionQueue[id];
           for (const item of chat.queued[id] ?? []) item.sending = false;
         }
         turn.member = event.member;

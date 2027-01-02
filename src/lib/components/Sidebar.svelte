@@ -4,6 +4,7 @@
   import { accounts, stateOf } from "../state/accounts.svelte";
   import { api, errorMessage } from "../api";
   import { chat, openConversation, removeConversation, startAgentSession, startIsolatedSession } from "../state/chat.svelte";
+  import { marks } from "../state/marks.svelte";
   import { projects } from "../state/projects.svelte";
   import { pipelines } from "../state/pipelines.svelte";
   import type { Account, Conversation, Project, View } from "../types";
@@ -23,10 +24,10 @@
   const RECENT = 10;
   let expanded = $state<Record<string, boolean>>({});
   /** As mais recentes do grupo; na busca, aberto por inteiro ou com poucas, todas. A aberta, a que espera
-      você e a que está respondendo aparecem mesmo além das 10. */
+      você, a que está respondendo e a que terminou sem você ver aparecem mesmo além das 10. */
   function visible(id: string, list: Conversation[]): Conversation[] {
     if (search || expanded[id] || list.length <= RECENT) return list;
-    return list.filter((c, i) => i < RECENT || c.id === chat.activeId || !!chat.permissions[c.id] || !!chat.turns[c.id]);
+    return list.filter((c, i) => i < RECENT || c.id === chat.activeId || !!chat.permissions[c.id] || !!chat.turns[c.id] || !!marks.unseen[c.id]);
   }
   let error = $state<string | null>(null);
 
@@ -119,6 +120,7 @@
       chat.conversations.filter((c) => groupOf(c) === id && (found(c.title) || (!!name && found(name))));
     // Conta todas as conversas do grupo, não só as que a busca mostra: o aviso não some ao buscar.
     const waitingIn = new Set(chat.conversations.filter((c) => chat.permissions[c.id]).map(groupOf));
+    const unseenIn = new Set(chat.conversations.filter((c) => marks.unseen[c.id]).map(groupOf));
     const named = projects.list.map((p) => ({
       id: p.id,
       name: p.name,
@@ -126,6 +128,7 @@
       project: p as Project | null,
       conversations: of(p.id, p.name),
       waiting: waitingIn.has(p.id),
+      unseen: unseenIn.has(p.id),
     }));
     const latest = (g: { conversations: Conversation[] }) => Math.max(0, ...g.conversations.map((c) => c.updated_at));
     if (order === "recent") named.sort((a, b) => latest(b) - latest(a));
@@ -137,6 +140,7 @@
       project: null as Project | null,
       conversations: of(NO_PROJECT),
       waiting: waitingIn.has(NO_PROJECT),
+      unseen: unseenIn.has(NO_PROJECT),
     };
     const all = [...named, loose];
     return term ? all.filter((g) => g.conversations.length || g.waiting || (g.project && found(g.name))) : all;
@@ -275,6 +279,8 @@
           {/if}
           {#if g.waiting}
             <span class="dot warn pulse" role="img" aria-label={`Conversa em ${g.name} aguardando você`} title="Uma conversa aqui aguarda sua resposta ou aprovação"></span>
+          {:else if g.unseen && collapsed[g.id]}
+            <span class="dot warn" role="img" aria-label={`Conversa em ${g.name} terminou`} title="Uma conversa aqui terminou e você ainda não viu"></span>
           {/if}
           <span class="count">{g.conversations.length}</span>
           {#if g.project?.folder}
@@ -294,7 +300,8 @@
               <button type="button" class="title" onclick={() => open(c.id)}>
                 {#if chat.permissions[c.id]}
                   <span class="dot warn pulse" role="img" aria-label="Aguardando você" title="Aguardando sua resposta ou aprovação"></span>
-                {:else if chat.turns[c.id]}<span class="busy" role="img" aria-label="Respondendo"></span>{/if}
+                {:else if chat.turns[c.id]}<span class="busy" role="img" aria-label="Respondendo"></span>
+                {:else if marks.unseen[c.id]}<span class="dot warn" role="img" aria-label="Terminou" title="Terminou e você ainda não viu"></span>{/if}
                 {#if c.kind === "agent"}
                   <svg role="img" aria-label="Sessão de agente" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l4 4-4 4M12 17h7" /></svg>
                 {/if}

@@ -319,9 +319,11 @@ const SCHEDULER_TICK: std::time::Duration = std::time::Duration::from_secs(30);
 impl Container {
     /// Envia a mensagem em segundo plano; o andamento chega pelos eventos de conversa.
     /// Devolve `false` se a conversa já tem um turno em andamento. `attended`: foi você que escreveu, e o
-    /// time do chat pode atender; numa tarefa agendada não há quem responda às perguntas dele.
-    pub fn spawn_turn(self: &Arc<Self>, conversation_id: String, text: String, attachments: Vec<String>, pasted: Vec<crate::domain::chat::Attachment>, attended: bool) -> bool {
-        let Some(control) = self.running.start(&conversation_id) else { return false };
+    /// time do chat pode atender; numa tarefa agendada não há quem responda às perguntas dele. `unattended`:
+    /// ninguém acompanha o turno, e uma pergunta sem resposta tem prazo (ver `TurnControl`).
+    pub fn spawn_turn(self: &Arc<Self>, conversation_id: String, text: String, attachments: Vec<String>, pasted: Vec<crate::domain::chat::Attachment>, attended: bool, unattended: bool) -> bool {
+        let Some(mut control) = self.running.start(&conversation_id) else { return false };
+        control.unattended = unattended;
         let container = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
             let sent = if attended {
@@ -337,10 +339,11 @@ impl Container {
         true
     }
 
-    /// Roda uma tarefa agora: cria a conversa da rodada e dispara o turno.
-    pub fn run_task(self: &Arc<Self>, task_id: &str) -> AppResult<crate::domain::chat::Conversation> {
+    /// Roda uma tarefa agora: cria a conversa da rodada e dispara o turno. `unattended`: foi o agendador;
+    /// em "Rodar agora", a conversa abre na tela e você responde às perguntas.
+    pub fn run_task(self: &Arc<Self>, task_id: &str, unattended: bool) -> AppResult<crate::domain::chat::Conversation> {
         let (conversation, prompt) = self.tasks.begin_run(task_id)?;
-        self.spawn_turn(conversation.id.clone(), prompt, vec![], vec![], false);
+        self.spawn_turn(conversation.id.clone(), prompt, vec![], vec![], false, unattended);
         Ok(conversation)
     }
 }
@@ -447,7 +450,7 @@ pub fn start_background_work(container: Arc<Container>) {
         loop {
             tokio::time::sleep(SCHEDULER_TICK).await;
             for task in c.tasks.due().unwrap_or_default() {
-                let _ = c.run_task(&task.id);
+                let _ = c.run_task(&task.id, true);
             }
             c.resume_waiting();
             // O gh leva alguns segundos por pull request: fora da thread do tokio.

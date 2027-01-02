@@ -1428,11 +1428,11 @@ mod tests {
                 store.update(conversation_id, None, Some(&format!("sessao-{conversation_id}")), None).unwrap();
             }
             if let Some((parked, continuing)) = self.parks_once.lock().unwrap().take() {
-                parked.park(conversation_id, crate::application::parked::Parked { resets_at: Some(5000), continuing, stage: true, message_id: None }).unwrap();
+                parked.park(conversation_id, crate::application::parked::Parked { resets_at: Some(5000), continuing, stage: true, message_id: None, unattended: false }).unwrap();
                 return Err(AppError("a etapa terminou sem resposta".into()));
             }
             if let Some(parked) = &self.parks_on {
-                parked.park(conversation_id, crate::application::parked::Parked { resets_at: Some(5000), continuing: false, stage: true, message_id: None }).unwrap();
+                parked.park(conversation_id, crate::application::parked::Parked { resets_at: Some(5000), continuing: false, stage: true, message_id: None, unattended: false }).unwrap();
                 return Err(AppError("a etapa terminou sem resposta".into()));
             }
             self.prompts.lock().unwrap().push(prompt.to_owned());

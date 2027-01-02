@@ -2,7 +2,7 @@
 
 use super::{command, stream::{parse_line, Observed}};
 use crate::application::{ports::{ChatEngine, TurnListener}, TurnControl};
-use crate::domain::chat::{reference_note, Attachment, AttachmentKind, Injection, ARTIFACT_TOOL, PermissionDecision, SubagentStep, TurnEnd, TurnEvent, TurnRequest};
+use crate::domain::chat::{needs_user, reference_note, Attachment, AttachmentKind, Injection, ARTIFACT_TOOL, PermissionDecision, SubagentStep, TurnEnd, TurnEvent, TurnRequest};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::{collections::{HashMap, HashSet}, path::PathBuf, process::Stdio};
@@ -17,8 +17,21 @@ const DENIED_MESSAGE: &str = "O usuário não autorizou esta ação.";
 /// o usuário. Fechar a entrada não interrompe agentes que ainda trabalham.
 const BACKGROUND_IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// Com um pedido de autorização esperando por você, o prazo é maior, mas não infinito:
-/// o pedido pode ter se perdido (ex.: a tela recarregou) e o vigia do turno está pausado.
+/// o vigia do turno está pausado. Perguntas e planos, que só você responde, não têm prazo,
+/// a não ser num turno que ninguém acompanha.
 const PERMISSION_IDLE: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// Quanto esperar, sem atividade, para fechar a entrada; None com uma pergunta (ou plano) esperando você.
+/// `pending`: pedidos em aberto (id → ferramenta e argumentos).
+fn idle_limit(pending: &HashMap<String, (String, String)>, unattended: bool) -> Option<std::time::Duration> {
+    if !unattended && pending.values().any(|(tool, _)| needs_user(tool)) {
+        None
+    } else if pending.is_empty() {
+        Some(BACKGROUND_IDLE)
+    } else {
+        Some(PERMISSION_IDLE)
+    }
+}
 
 /// Variável (não documentada) que liga a ferramenta de artifacts no CLI sem tela.
 const ARTIFACT_ENV: &str = "CLAUDE_CODE_ARTIFACT";
@@ -302,8 +315,8 @@ impl ChatEngine for ClaudeCliEngine {
 
         let mut lines = BufReader::new(stdout).lines();
         let mut observed = Observed::default();
-        // Pedidos de autorização em aberto: id → argumentos originais da ferramenta.
-        let mut pending: HashMap<String, String> = HashMap::new();
+        // Pedidos de autorização em aberto: id → ferramenta e argumentos originais dela.
+        let mut pending: HashMap<String, (String, String)> = HashMap::new();
         // Mensagens mandadas durante o turno que o CLI ainda não leu.
         let mut unread: HashSet<String> = HashSet::new();
         // Subagentes em segundo plano ainda trabalhando: com eles, o processo segue vivo
@@ -315,6 +328,7 @@ impl ChatEngine for ClaudeCliEngine {
         // A resposta terminou e o processo segue vivo só pelos agentes em segundo plano.
         let mut awaiting = false;
         loop {
+            let idle = idle_limit(&pending, control.unattended);
             tokio::select! {
                 _ = control.cancel.notified() => {
                     let _ = child.kill().await;
@@ -322,11 +336,11 @@ impl ChatEngine for ClaudeCliEngine {
                 }
                 // Reinicia a cada volta do laço: conta o tempo desde a última atividade.
                 // Um pedido de autorização esperando por você espera mais: fechar a entrada o cancelaria.
-                _ = tokio::time::sleep(if pending.is_empty() { BACKGROUND_IDLE } else { PERMISSION_IDLE }), if awaiting && stdin.is_some() && unread.is_empty() => {
+                _ = tokio::time::sleep(idle.unwrap_or_default()), if idle.is_some() && awaiting && stdin.is_some() && unread.is_empty() => {
                     stdin = None;
                 }
                 Some(decision) = control.decisions.recv() => {
-                    if let Some(input) = pending.remove(&decision.request_id) {
+                    if let Some((_, input)) = pending.remove(&decision.request_id) {
                         write_line(&mut stdin, permission_response(&decision, &input)).await;
                     }
                 }
@@ -359,8 +373,8 @@ impl ChatEngine for ClaudeCliEngine {
                             return TurnEnd::Failed(NO_ARTIFACT_TOOL.into());
                         }
                         match &event {
-                            TurnEvent::Permission { request_id, input, .. } => {
-                                pending.insert(request_id.clone(), input.clone());
+                            TurnEvent::Permission { request_id, tool, input, .. } => {
+                                pending.insert(request_id.clone(), (tool.clone(), input.clone()));
                             }
                             TurnEvent::PermissionCancelled(request_id) => {
                                 pending.remove(request_id);
@@ -464,6 +478,17 @@ mod tests {
             background_tasks: true,
             chat: false,
         }
+    }
+
+    #[test]
+    fn pergunta_em_aberto_nao_fecha_a_entrada() {
+        let mut pending = HashMap::new();
+        assert_eq!(idle_limit(&pending, false), Some(BACKGROUND_IDLE));
+        pending.insert("b".to_owned(), ("Bash".to_owned(), "{}".to_owned()));
+        assert_eq!(idle_limit(&pending, false), Some(PERMISSION_IDLE));
+        pending.insert("q".to_owned(), ("AskUserQuestion".to_owned(), "{}".to_owned()));
+        assert_eq!(idle_limit(&pending, false), None);
+        assert_eq!(idle_limit(&pending, true), Some(PERMISSION_IDLE), "numa tarefa agendada, tem prazo");
     }
 
     fn engine() -> ClaudeCliEngine {

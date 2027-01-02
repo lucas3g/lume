@@ -20,10 +20,10 @@ pub const PIPELINE_CHANGED: &str = "pipeline-changed";
 const NOTICE_MAX_CHARS: usize = 140;
 
 #[derive(Serialize, Clone)]
-struct ChatPayload {
-    conversation_id: String,
+pub struct ChatPayload {
+    pub conversation_id: String,
     #[serde(flatten)]
-    event: ChatEvent,
+    pub event: ChatEvent,
 }
 
 #[derive(Serialize, Clone)]

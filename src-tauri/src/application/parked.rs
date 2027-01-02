@@ -23,6 +23,9 @@ pub struct Parked {
     /// Mensagem que começou o turno: as mandadas no meio dele vêm depois e não são o pedido.
     #[serde(default)]
     pub message_id: Option<i64>,
+    /// Turno que ninguém acompanha (tarefa agendada): continua assim na retomada.
+    #[serde(default)]
+    pub unattended: bool,
 }
 
 /// Conversas paradas, guardadas nas configurações (sobrevivem ao fechamento do app).
@@ -90,9 +93,9 @@ mod tests {
     fn parks_takes_and_lists() {
         let world = World::with_accounts(vec![]);
         let parked = ParkedTurns::new(world.store.clone());
-        let p = Parked { resets_at: Some(10), continuing: true, stage: false, message_id: Some(1) };
+        let p = Parked { resets_at: Some(10), continuing: true, stage: false, message_id: Some(1), unattended: false };
         parked.park("c1", p).unwrap();
-        parked.park("c2", Parked { resets_at: None, continuing: false, stage: true, message_id: None }).unwrap();
+        parked.park("c2", Parked { resets_at: None, continuing: false, stage: true, message_id: None, unattended: false }).unwrap();
         assert_eq!(parked.get("c1"), Some(p));
         assert_eq!(parked.all().len(), 2);
         assert_eq!(parked.take("c1").unwrap(), Some(p));

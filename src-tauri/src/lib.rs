@@ -87,6 +87,7 @@ pub fn run() {
             commands::start_folder_session,
             commands::start_isolated_session,
             commands::decide_permission,
+            commands::list_open_requests,
             commands::get_flags,
             commands::set_flag,
             commands::get_project_order,

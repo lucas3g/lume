@@ -235,7 +235,7 @@ pub fn send_message(
         .into_iter()
         .map(|i| Attachment { name: i.name, kind: AttachmentKind::Image, media_type: i.media_type, data: i.data })
         .collect();
-    if !app.spawn_turn(conversation_id, text, attachments, pasted, true) {
+    if !app.spawn_turn(conversation_id, text, attachments, pasted, true, false) {
         return Err(AppError("Aguarde a resposta em andamento.".into()));
     }
     Ok(())
@@ -339,7 +339,7 @@ pub fn delete_task(app: App<'_>, id: String) -> AppResult<()> {
 /// Roda a tarefa agora e devolve a conversa em que ela está rodando.
 #[tauri::command]
 pub fn run_task(app: App<'_>, id: String) -> AppResult<Conversation> {
-    app.run_task(&id)
+    app.run_task(&id, false)
 }
 
 /// Abre uma sessão de agente na pasta; a pasta vira (ou reutiliza) um projeto.
@@ -379,6 +379,12 @@ pub fn decide_permission(
     let decision = PermissionDecision { request_id, allow, answers: answers.unwrap_or_default(), next_mode, feedback };
     app.running.decide(&conversation_id, decision);
     Ok(())
+}
+
+/// Pedidos que esperam a sua resposta, para a tela que acabou de carregar (os eventos deles já passaram).
+#[tauri::command]
+pub fn list_open_requests(app: App<'_>) -> Vec<super::events::ChatPayload> {
+    app.running.open_requests().into_iter().map(|(conversation_id, event)| super::events::ChatPayload { conversation_id, event }).collect()
 }
 
 /// Manda para segundo plano um comando (ou subagente) em execução no turno da conversa;

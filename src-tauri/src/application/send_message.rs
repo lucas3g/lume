@@ -175,6 +175,7 @@ impl SendMessage {
     /// Sem turno parado na conversa, não faz nada.
     pub async fn resume(&self, conversation_id: &str, mut control: TurnControl) -> AppResult<()> {
         let Some(parked) = self.parked.take(conversation_id)? else { return Ok(()) };
+        control.unattended = parked.unattended;
         let messages = self.conversations.messages(conversation_id)?;
         // A pergunta que começou o turno; as mandadas no meio dele (também do usuário) vêm depois.
         let asked = match parked.message_id {
@@ -343,7 +344,7 @@ impl SendMessage {
                                 self.conversations.set_session_provider(conversation_id, session_provider)?;
                             }
                             // Só o turno de uma etapa da esteira não guarda o conteúdo das imagens.
-                            self.parked.park(conversation_id, Parked { resets_at, continuing: continuing && !own_session, stage: !keep_image_data, message_id: asked_id })?;
+                            self.parked.park(conversation_id, Parked { resets_at, continuing: continuing && !own_session, stage: !keep_image_data, message_id: asked_id, unattended: control.unattended })?;
                         }
                         self.emit(conversation_id, ChatEvent::Exhausted { resets_at, resumes });
                         return Ok(if resumes { Ended::Parked } else { Ended::Stopped });
@@ -441,9 +442,14 @@ impl SendMessage {
             let mut yours = std::mem::replace(&mut control.decisions, relayed);
             let answer = relay.clone();
             let pending_users = control.pending_users.clone();
+            let open_requests = control.open_requests.clone();
+            // O pedido respondido, ou cancelado pelo CLI, não espera mais você.
+            let close_request = |id: &str| {
+                open_requests.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| !matches!(r, ChatEvent::Permission { request_id, .. } if request_id == id));
+            };
             // Vigia: tempo demais sem nenhum evento (um conector que não devolve a chamada, um CLI parado)
             // interrompe o turno; esperar a sua autorização não conta.
-            let watch = std::sync::Mutex::new(Watch::new(tokio::time::Instant::now()));
+            let watch = std::sync::Mutex::new(Watch::new(tokio::time::Instant::now(), control.unattended));
             let cancel = control.cancel.clone();
             let mut stalled: Option<String> = None;
             let mut plan_approved = false;
@@ -469,6 +475,21 @@ impl SendMessage {
                         TurnEvent::Permission { request_id, .. } if approved => {
                             let _ = answer.send(PermissionDecision::new(request_id, true));
                         }
+                        TurnEvent::Permission { request_id, tool, input, description } => {
+                            let request = ChatEvent::Permission {
+                                request_id: request_id.clone(),
+                                tool: tool.clone(),
+                                input: input.clone(),
+                                description: description.clone(),
+                            };
+                            // Guardado antes do aviso: uma tela que carrega neste instante o recebe por um dos dois.
+                            open_requests.lock().unwrap_or_else(|e| e.into_inner()).push(request.clone());
+                            self.emit(conversation_id, request);
+                        }
+                        TurnEvent::PermissionCancelled(request_id) => {
+                            close_request(request_id);
+                            self.emit(conversation_id, ChatEvent::PermissionCancelled { request_id: request_id.clone() });
+                        }
                         _ => self.forward(conversation_id, &account, &mut journal, &pending_users, event),
                     }
                     if hands_over {
@@ -486,6 +507,7 @@ impl SendMessage {
                     tokio::select! {
                         end = &mut turn => break end,
                         Some(decision) = yours.recv() => {
+                            close_request(&decision.request_id);
                             if let Ok(mut w) = watch.lock() {
                                 w.answered(&decision.request_id, tokio::time::Instant::now());
                             }
@@ -509,6 +531,8 @@ impl SendMessage {
                 control.injections = injections;
             }
             control.decisions = yours;
+            // O processo que esperava as respostas acabou.
+            control.open_requests.lock().unwrap_or_else(|e| e.into_inner()).clear();
             // O processo acabou sem informar o gasto das últimas chamadas: grava o que elas somaram, sem preço.
             if journal.uncounted.total() > 0 {
                 let _ = self.conversations.add_usage(conversation_id, Some(&account.id), &journal.uncounted);
@@ -746,19 +770,8 @@ impl SendMessage {
                     self.record_tool(conversation_id, account_id, journal, &content);
                 }
             }
-            // Os pedidos que o app aprova sozinho não chegam aqui.
-            TurnEvent::Permission { request_id, tool, input, description } => {
-                let event = ChatEvent::Permission {
-                    request_id: request_id.clone(),
-                    tool: tool.clone(),
-                    input: input.clone(),
-                    description: description.clone(),
-                };
-                self.emit(conversation_id, event);
-            }
-            TurnEvent::PermissionCancelled(request_id) => {
-                self.emit(conversation_id, ChatEvent::PermissionCancelled { request_id: request_id.clone() })
-            }
+            // Os pedidos de autorização são tratados antes de chegar aqui (ver `execute_turn`).
+            TurnEvent::Permission { .. } | TurnEvent::PermissionCancelled(_) => {}
             TurnEvent::Thinking(text) => self.emit(conversation_id, ChatEvent::Thinking { text: text.clone() }),
             TurnEvent::SubagentDelta(text) => self.emit(conversation_id, ChatEvent::Subagent { text: text.clone() }),
             TurnEvent::Subagent { parent, step } => {
@@ -1319,7 +1332,7 @@ pub(super) mod tests {
         });
         let uc = use_case(&world, engine);
         uc.execute("c1", "olá", &[], vec![], TurnControl::new().0).await.unwrap();
-        assert_eq!(uc.parked.get("c1"), Some(Parked { resets_at: Some(2000), continuing: false, stage: false, message_id: Some(1) }));
+        assert_eq!(uc.parked.get("c1"), Some(Parked { resets_at: Some(2000), continuing: false, stage: false, message_id: Some(1), unattended: false }));
         world.store.set_limited("a", None).unwrap();
         uc.resume("c1", TurnControl::new().0).await.unwrap();
         let roles: Vec<String> = world.store.messages("c1").unwrap().into_iter().map(|m| m.role).collect();
@@ -1524,6 +1537,34 @@ pub(super) mod tests {
         assert_eq!(world.events.chat_events().iter().filter(|e| **e == ChatEvent::Step).count(), 3);
         let started = world.events.chat_events().iter().filter(|e| matches!(e, ChatEvent::ToolStart { .. })).count();
         assert_eq!(started, 2, "cada chamada aparece ao começar, antes do resultado");
+    }
+
+    #[tokio::test]
+    async fn o_pedido_em_aberto_fica_guardado_ate_a_resposta() {
+        let world = World::with_accounts(vec![sample("a", 1)]);
+        let ask = |id: &str| TurnEvent::Permission { request_id: id.into(), tool: "AskUserQuestion".into(), input: "{}".into(), description: "Qual cor?".into() };
+        let engine = ScriptedEngine::new(move |_, _| (vec![ask("r1"), ask("r2"), ask("r3"), TurnEvent::PermissionCancelled("r3".into())], TurnEnd::Cancelled));
+        engine.hangs.lock().unwrap().push(1);
+        let running = crate::application::RunningTurns::default();
+        let control = running.start("c1").unwrap();
+        let uc = use_case(&world, engine);
+        let open = || -> Vec<String> {
+            running.open_requests().into_iter().filter_map(|(id, r)| match r { ChatEvent::Permission { request_id, .. } => Some(format!("{id}:{request_id}")), _ => None }).collect()
+        };
+        let probe = async {
+            while open() != ["c1:r1", "c1:r2"] {
+                tokio::task::yield_now().await;
+            }
+            running.decide("c1", PermissionDecision::new("r1", true));
+            while open() != ["c1:r2"] {
+                tokio::task::yield_now().await;
+            }
+            running.cancel("c1");
+        };
+        let turn = uc.execute("c1", "olá", &[], vec![], control);
+        let (sent, _) = tokio::time::timeout(std::time::Duration::from_secs(10), async { tokio::join!(turn, probe) }).await.expect("os pedidos em aberto não bateram");
+        sent.unwrap();
+        assert!(open().is_empty(), "com o processo encerrado, nada espera resposta");
     }
 
     #[tokio::test]

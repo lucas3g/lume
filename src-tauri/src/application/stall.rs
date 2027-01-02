@@ -2,11 +2,12 @@
 //! (ex.: o do Jira) ou um CLI que para de mandar qualquer coisa interrompem o turno depois de um
 //! tempo sem atividade, e quem roda o turno continua a sessão avisando o agente do que travou.
 //! Os agentes em segundo plano (que têm o próprio limite) não contam. Esperar a sua autorização conta
-//! só depois de um prazo longo: um pedido que se perdeu (ex.: a tela recarregou) não trava o turno para sempre.
+//! só depois de um prazo longo, para não travar o turno para sempre; perguntas e planos, que só você responde,
+//! esperam o tempo que for, a não ser num turno que ninguém acompanha (tarefa agendada).
 
-use crate::domain::chat::TurnEvent;
+use crate::domain::chat::{needs_user, TurnEvent};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     time::Duration,
 };
 use tokio::time::Instant;
@@ -27,17 +28,20 @@ pub struct Watch {
     last: Instant,
     /// Ferramentas chamadas e ainda sem resultado: id → nome.
     open: HashMap<String, String>,
-    /// Pedidos de autorização que foram para você e ainda esperam a resposta (id do pedido).
-    asked: HashSet<String>,
+    /// Pedidos de autorização que foram para você e ainda esperam a resposta: id do pedido → espera
+    /// o tempo que for (pergunta ou plano).
+    asked: HashMap<String, bool>,
     /// Desde quando há pedido seu esperando.
     asked_since: Option<Instant>,
     /// A resposta saiu e só os agentes em segundo plano seguem trabalhando (até o próximo resultado).
     background: bool,
+    /// Ninguém acompanha o turno: perguntas e planos também têm prazo.
+    unattended: bool,
 }
 
 impl Watch {
-    pub fn new(now: Instant) -> Watch {
-        Watch { last: now, open: HashMap::new(), asked: HashSet::new(), asked_since: None, background: false }
+    pub fn new(now: Instant, unattended: bool) -> Watch {
+        Watch { last: now, open: HashMap::new(), asked: HashMap::new(), asked_since: None, background: false, unattended }
     }
 
     /// Um evento do turno. `asks_you`: um pedido de autorização que foi para você (não aprovado sozinho).
@@ -50,26 +54,21 @@ impl Watch {
             TurnEvent::ToolResult { id, .. } => {
                 self.open.remove(id);
             }
-            TurnEvent::Permission { request_id, .. } if asks_you => {
+            TurnEvent::Permission { request_id, tool, .. } if asks_you => {
                 self.asked_since.get_or_insert(now);
-                self.asked.insert(request_id.clone());
+                self.asked.insert(request_id.clone(), needs_user(tool) && !self.unattended);
             }
             // Um pedido que o CLI cancelou não espera mais você: não pode deixar o vigia pausado.
-            TurnEvent::PermissionCancelled(request_id) => {
-                self.asked.remove(request_id);
-                if self.asked.is_empty() {
-                    self.asked_since = None;
-                }
-            }
+            TurnEvent::PermissionCancelled(request_id) => self.answered(request_id, now),
             TurnEvent::AwaitingBackground => self.background = true,
             TurnEvent::Result { .. } => self.background = false,
             _ => {}
         }
     }
 
-    /// Você respondeu a um pedido: o tempo volta a contar a partir daqui.
+    /// Você respondeu a um pedido (ou o CLI o cancelou): o tempo volta a contar a partir daqui.
     pub fn answered(&mut self, request_id: &str, now: Instant) {
-        if self.asked.remove(request_id) {
+        if self.asked.remove(request_id).is_some() {
             self.last = now;
             // Com outro pedido ainda esperando, o prazo dele recomeça: você está respondendo.
             self.asked_since = (!self.asked.is_empty()).then_some(now);
@@ -87,9 +86,10 @@ impl Watch {
         }
     }
 
-    /// Quando o turno vence, se nada acontecer até lá; None enquanto pausado pelos agentes em segundo plano.
+    /// Quando o turno vence, se nada acontecer até lá; None enquanto pausado pelos agentes em segundo plano
+    /// ou por uma pergunta (ou plano) esperando você.
     pub fn deadline(&self) -> Option<Instant> {
-        if self.background {
+        if self.background || self.asked.values().any(|no_limit| *no_limit) {
             return None;
         }
         match self.asked_since {
@@ -139,7 +139,7 @@ mod tests {
     #[test]
     fn conector_sem_resposta_vence_antes() {
         let t0 = Instant::now();
-        let mut w = Watch::new(t0);
+        let mut w = Watch::new(t0, false);
         assert_eq!(w.deadline(), Some(t0 + SILENCE_LIMIT));
         w.see(&call("1", "Bash"), false, t0);
         assert_eq!(w.limit(), TOOL_LIMIT);
@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn esperar_voce_tem_prazo_longo_e_o_segundo_plano_nao_conta() {
         let t0 = Instant::now();
-        let mut w = Watch::new(t0);
+        let mut w = Watch::new(t0, false);
         let ask = TurnEvent::Permission { request_id: "r".into(), tool: "Bash".into(), input: "{}".into(), description: String::new() };
         w.see(&ask, true, t0);
         assert_eq!(w.deadline(), Some(t0 + YOU_LIMIT));
@@ -178,9 +178,39 @@ mod tests {
     }
 
     #[test]
+    fn pergunta_e_plano_esperam_o_tempo_que_for() {
+        let t0 = Instant::now();
+        for tool in ["AskUserQuestion", "ExitPlanMode"] {
+            let mut w = Watch::new(t0, false);
+            let ask = |id: &str, tool: &str| TurnEvent::Permission { request_id: id.into(), tool: tool.into(), input: "{}".into(), description: String::new() };
+            w.see(&ask("b", "Bash"), true, t0);
+            w.see(&ask("q", tool), true, t0);
+            assert_eq!(w.deadline(), None, "{tool}");
+            let answered = t0 + YOU_LIMIT * 4;
+            w.answered("q", answered);
+            assert_eq!(w.deadline(), Some(answered + YOU_LIMIT), "o pedido comum volta a ter prazo");
+            w.answered("b", answered);
+            assert_eq!(w.deadline(), Some(answered + SILENCE_LIMIT));
+            // Cancelada pelo CLI depois de muito tempo, ela não faz o pedido comum vencer na hora.
+            w.see(&ask("b", "Bash"), true, t0);
+            w.see(&ask("q", tool), true, t0);
+            w.see(&TurnEvent::PermissionCancelled("q".into()), false, answered);
+            assert_eq!(w.deadline(), Some(answered + YOU_LIMIT));
+        }
+    }
+
+    #[test]
+    fn sem_ninguem_acompanhando_a_pergunta_tem_prazo() {
+        let t0 = Instant::now();
+        let mut w = Watch::new(t0, true);
+        w.see(&TurnEvent::Permission { request_id: "q".into(), tool: "AskUserQuestion".into(), input: "{}".into(), description: String::new() }, true, t0);
+        assert_eq!(w.deadline(), Some(t0 + YOU_LIMIT));
+    }
+
+    #[test]
     fn dois_pedidos_ao_mesmo_tempo_esperam_os_dois() {
         let t0 = Instant::now();
-        let mut w = Watch::new(t0);
+        let mut w = Watch::new(t0, false);
         let ask = |id: &str| TurnEvent::Permission { request_id: id.into(), tool: "Read".into(), input: "{}".into(), description: String::new() };
         w.see(&ask("a"), true, t0);
         w.see(&ask("b"), true, t0);

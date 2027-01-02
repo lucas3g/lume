@@ -77,6 +77,8 @@ export const api = {
     /** Ao recusar: o que o agente deve mudar (ex.: ajustes no plano). */
     feedback?: string;
   }) => invoke<void>("decide_permission", decision),
+  /** Pedidos que já esperavam a sua resposta, no formato do evento que os trouxe. */
+  listOpenRequests: () => invoke<ChatEvent[]>("list_open_requests"),
 
   listTasks: () => invoke<Task[]>("list_tasks"),
   saveTask: (task: TaskForm) => invoke<Task>("save_task", { task }),

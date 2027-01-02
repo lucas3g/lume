@@ -137,7 +137,14 @@ pub struct TurnControl {
     /// Chamadas de ferramenta (Bash, subagente) que o usuário mandou para segundo plano;
     /// o motor confirma se conseguiu fazer o pedido.
     pub backgrounds: mpsc::UnboundedReceiver<(String, oneshot::Sender<bool>)>,
+    /// Pedidos (`ChatEvent::Permission`) que esperam a sua resposta.
+    pub open_requests: OpenRequests,
+    /// Ninguém acompanha o turno (tarefa agendada): uma pergunta sem resposta também tem prazo.
+    pub unattended: bool,
 }
+
+/// Pedidos que esperam a sua resposta num turno. Ficam aqui, e não só na tela: recarregada, ela os busca de novo.
+pub type OpenRequests = Arc<Mutex<Vec<ChatEvent>>>;
 
 /// Mensagens entregues durante o turno e ainda não lidas pelo agente.
 pub type PendingUsers = Arc<Mutex<HashMap<String, (String, Option<String>)>>>;
@@ -149,8 +156,9 @@ impl TurnControl {
         let (inject, injections) = mpsc::unbounded_channel();
         let (background, backgrounds) = mpsc::unbounded_channel();
         let pending_users = PendingUsers::default();
-        let handle = TurnHandle { cancel: cancel.clone(), answer: answer.clone(), inject, pending_users: pending_users.clone(), background };
-        (TurnControl { cancel, decisions, answer, injections, pending_users, backgrounds }, handle)
+        let open_requests = OpenRequests::default();
+        let handle = TurnHandle { cancel: cancel.clone(), answer: answer.clone(), inject, pending_users: pending_users.clone(), background, open_requests: open_requests.clone() };
+        (TurnControl { cancel, decisions, answer, injections, pending_users, backgrounds, open_requests, unattended: false }, handle)
     }
 }
 
@@ -161,6 +169,7 @@ pub struct TurnHandle {
     inject: mpsc::UnboundedSender<(Injection, oneshot::Sender<bool>)>,
     pending_users: PendingUsers,
     background: mpsc::UnboundedSender<(String, oneshot::Sender<bool>)>,
+    open_requests: OpenRequests,
 }
 
 /// Turnos em andamento, por conversa, para cancelar e responder autorizações.
@@ -197,6 +206,14 @@ impl RunningTurns {
         if let Some(turn) = self.map().get(conversation_id) {
             let _ = turn.answer.send(decision);
         }
+    }
+
+    /// Os pedidos que esperam a sua resposta, com a conversa de cada um.
+    pub fn open_requests(&self) -> Vec<(String, ChatEvent)> {
+        let map = self.map();
+        map.iter()
+            .flat_map(|(id, turn)| turn.open_requests.lock().unwrap_or_else(|e| e.into_inner()).clone().into_iter().map(|r| (id.clone(), r)))
+            .collect()
     }
 
     /// Manda para segundo plano a ferramenta em execução (o turno segue sem esperá-la).
